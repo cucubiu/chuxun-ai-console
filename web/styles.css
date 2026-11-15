@@ -1441,7 +1441,7 @@ body[data-art="on"] .art-veil { opacity: 0.18; }
 
 .hero:hover, .card:hover, .meter:hover,
 .hero.force-hover, .card.force-hover, .meter.force-hover {
-  transform: translateY(-6px);
+  transform: translateY(-8px);
   box-shadow: 0 26px 55px -28px rgba(76, 61, 140, 0.55);
 }
 
@@ -1451,11 +1451,11 @@ body[data-art="on"] .art-veil { opacity: 0.18; }
   position: absolute;
   inset: -1px;
   z-index: 6;
-  padding: 1.5px;
+  padding: 3px;
   border-radius: inherit;
   background: conic-gradient(from 0deg,
-    #ff9a9e, #fad0c4, #fbc2eb, #a18cd1,
-    #84fab0, #8fd3f4, #ff9a9e);
+    #ff4f7b, #ff9a3d, #ffe14d, #46f0a3,
+    #3fc8ff, #8b5cf6, #ff4f7b);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
           mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
@@ -1467,7 +1467,7 @@ body[data-art="on"] .art-veil { opacity: 0.18; }
 
 .hero:hover::before, .card:hover::before, .meter:hover::before,
 .hero.force-hover::before, .card.force-hover::before, .meter.force-hover::before {
-  opacity: 0.95;
+  opacity: 1;
   animation: glow-hue 4s linear infinite;
 }
 
@@ -1539,3 +1539,10 @@ body[data-art="on"] .art-veil { opacity: 0.18; }
 
 body[data-art="on"] .art-hint { opacity: 1; }
 
+
+/* 飞出必须比基础过渡更“重”，否则会被 .hero/.card/.meter 的 0.3s 覆盖成瞬移 */
+.hero.fly-out, .card.fly-out, .meter.fly-out {
+  transition:
+    transform 0.9s cubic-bezier(0.55, 0, 0.2, 1),
+    opacity 0.7s ease;
+}
