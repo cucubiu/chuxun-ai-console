@@ -40,18 +40,18 @@
 [data-theme="light"] {
   color-scheme: light;
   --bg: #f4f7fb;
-  --bg-soft: #ffffff;
-  --surface: #ffffff;
-  --surface-2: #eef2f8;
-  --line: rgba(15, 23, 42, 0.12);
-  --line-strong: rgba(15, 23, 42, 0.24);
-  --text: #0f172a;
-  --text-dim: #475569;
-  --text-mute: #64748b;
+  --bg-soft: rgba(255, 255, 255, 0.52);
+  --surface: rgba(255, 255, 255, 0.66);
+  --surface-2: rgba(255, 255, 255, 0.62);
+  --line: rgba(15, 23, 42, 0.14);
+  --line-strong: rgba(15, 23, 42, 0.26);
+  --text: #111827;
+  --text-dim: #334155;
+  --text-mute: #5b6b80;
   --accent: #0d9488;
   --accent-2: #6366f1;
-  --accent-soft: rgba(13, 148, 136, 0.1);
-  --shadow: 0 20px 50px -34px rgba(15, 23, 42, 0.4);
+  --accent-soft: rgba(13, 148, 136, 0.12);
+  --shadow: 0 24px 60px -42px rgba(15, 23, 42, 0.5);
 }
 
 * { box-sizing: border-box; }
@@ -1186,5 +1186,92 @@ body { overflow: hidden; }
 
 /* 右侧面板出现时，左侧滚动条别抢戏 */
 .app[data-stage="open"] .page { padding-right: 22px; }
+
+
+
+/* =========================================================================
+   浅色 · 手绘背景皮肤
+   背景图铺满整个控制台；所有面板半透明并虚化它背后的画面，保证文字可读。
+   ========================================================================= */
+
+[data-theme="light"] body {
+  background-color: #f2f5f9;
+  background-image:
+    linear-gradient(180deg,
+      rgba(248, 251, 255, 0.42) 0%,
+      rgba(248, 251, 255, 0.20) 36%,
+      rgba(248, 251, 255, 0.40) 100%),
+    url("/assets/bg.jpg");
+  background-size: cover, cover;
+  background-position: center top, center 22%;
+  background-attachment: fixed, fixed;
+  background-repeat: no-repeat, no-repeat;
+}
+
+/* 虚化：卡片、表盘、顶栏背后的画面 */
+[data-theme="light"] .hero,
+[data-theme="light"] .card,
+[data-theme="light"] .meter,
+[data-theme="light"] .stage__bar,
+[data-theme="light"] .rings,
+[data-theme="light"] .dialog,
+[data-theme="light"] .toast {
+  -webkit-backdrop-filter: blur(14px) saturate(1.08);
+  backdrop-filter: blur(14px) saturate(1.08);
+}
+
+/* hero 用更轻的玻璃，别挡住画 */
+[data-theme="light"] .hero {
+  background:
+    radial-gradient(1200px 380px at 12% -30%, rgba(45, 212, 191, 0.08), transparent 60%),
+    radial-gradient(900px 320px at 92% -20%, rgba(129, 140, 248, 0.08), transparent 62%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.40), rgba(255, 255, 255, 0.22));
+  border-color: rgba(255, 255, 255, 0.7);
+}
+
+/* 区块标题压了字，给一小片玻璃，别让线稿从字缝里穿过去 */
+[data-theme="light"] .section__head {
+  padding: 5px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.62);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.52);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+
+[data-theme="light"] .foot {
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.42);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+
+[data-theme="light"] .hero__grid,
+[data-theme="light"] .hero__aura { display: none; }
+
+[data-theme="light"] .card,
+[data-theme="light"] .meter {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.66), rgba(255, 255, 255, 0.50));
+  border-color: rgba(255, 255, 255, 0.78);
+  box-shadow: 0 18px 40px -30px rgba(15, 23, 42, 0.45);
+}
+
+[data-theme="light"] .card:hover {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.54));
+  border-color: rgba(13, 148, 136, 0.35);
+}
+
+/* 舞台与边界：别用实底色盖住画 */
+[data-theme="light"] .stage { background: rgba(255, 255, 255, 0.32); }
+[data-theme="light"] .splitter { background: transparent; }
+[data-theme="light"] .splitter::before { background: rgba(15, 23, 42, 0.20); }
+[data-theme="light"] .stage__bar { background: rgba(255, 255, 255, 0.62); }
+
+/* 弹层与提示要更实一点，否则字看不清 */
+[data-theme="light"] .dialog { background: rgba(255, 255, 255, 0.90); }
+[data-theme="light"] .toast { background: rgba(255, 255, 255, 0.92); }
+[data-theme="light"] .rings { background: rgba(255, 255, 255, 0.78); }
 
 

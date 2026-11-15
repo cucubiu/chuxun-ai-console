@@ -762,12 +762,12 @@ function startLoop() {
 function initTheme() {
   // 默认暗色（清单：暗色为主，一档亮色备用）；?theme=light|dark 可强制（截图/演示用）
   const forced = new URLSearchParams(location.search).get("theme");
-  const saved = localStorage.getItem("console-theme");
-  document.documentElement.dataset.theme = forced || saved || "dark";
+  const saved = localStorage.getItem("console-theme-v2");
+  document.documentElement.dataset.theme = forced || saved || "light";
   els.theme.addEventListener("click", () => {
     const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
     document.documentElement.dataset.theme = next;
-    localStorage.setItem("console-theme", next);
+    localStorage.setItem("console-theme-v2", next);
   });
 }
 
@@ -791,5 +791,6 @@ if (new URLSearchParams(location.search).get("open") === "ollama") {
 
 initTheme();
 startLoop();
+
 
 
