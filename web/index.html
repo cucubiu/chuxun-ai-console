@@ -9,7 +9,11 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <div class="app" id="app" data-stage="closed" data-mode="full">
+  <!-- 手绘背景：随页面滚到图底后停住，页面继续滚 -->
+  <div class="art-bg" id="art-bg" aria-hidden="true"></div>
+  <div class="art-veil" aria-hidden="true"></div>
+
+  <div class="app" id="app" data-stage="closed" data-mode="full" data-art="off">
 
     <!-- 左侧：控制台本体（可被拖窄） -->
     <div class="dash" id="dash">
@@ -46,6 +50,16 @@
             <span class="meta-item" id="meta-updated">—</span>
             <span class="meta-item" id="meta-version">—</span>
           </div>
+
+          <!-- 眼睛：把所有卡片收起来，看背景画 -->
+          <button class="eye eye--corner" id="eye-btn" type="button"
+                  aria-label="隐藏所有卡片，查看背景图" title="隐藏卡片看背景">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2.6 12S6.2 5.6 12 5.6 21.4 12 21.4 12 17.8 18.4 12 18.4 2.6 12 2.6 12Z"/>
+              <circle cx="12" cy="12" r="3.1"/>
+            </svg>
+          </button>
         </header>
 
         <div class="banner" id="banner" role="status" hidden></div>
@@ -159,6 +173,16 @@
   </dialog>
 
   <div class="toasts" id="toasts" aria-live="polite"></div>
+
+  <!-- 看画模式下的眼睛：红色，固定在右上角 -->
+  <button class="eye eye--float" id="eye-float" type="button" hidden
+          aria-label="恢复所有卡片" title="恢复卡片">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M2.6 12S6.2 5.6 12 5.6 21.4 12 21.4 12 17.8 18.4 12 18.4 2.6 12 2.6 12Z"/>
+      <circle cx="12" cy="12" r="3.1"/>
+    </svg>
+  </button>
 
   <script src="/app.js"></script>
 </body>

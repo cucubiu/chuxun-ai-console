@@ -1194,19 +1194,36 @@ body { overflow: hidden; }
    背景图铺满整个控制台；所有面板半透明并虚化它背后的画面，保证文字可读。
    ========================================================================= */
 
-[data-theme="light"] body {
-  background-color: #f2f5f9;
-  background-image:
-    linear-gradient(180deg,
-      rgba(248, 251, 255, 0.42) 0%,
-      rgba(248, 251, 255, 0.20) 36%,
-      rgba(248, 251, 255, 0.40) 100%),
-    url("/assets/bg.jpg");
-  background-size: cover, cover;
-  background-position: center top, center 22%;
-  background-attachment: fixed, fixed;
-  background-repeat: no-repeat, no-repeat;
+/* 背景画是独立的一层：JS 让它跟着滚动，滚到图底就停住 */
+.art-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: #f2f5f9 url("/assets/bg.jpg") center top / cover no-repeat;
+  will-change: transform;
 }
+
+.art-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: linear-gradient(180deg,
+      rgba(248, 251, 255, 0.46) 0%,
+      rgba(248, 251, 255, 0.22) 38%,
+      rgba(248, 251, 255, 0.42) 100%);
+  transition: opacity 0.5s ease;
+}
+
+[data-theme="dark"] .art-bg,
+[data-theme="dark"] .art-veil { display: none; }
+
+body { background: #f2f5f9; }
+[data-theme="dark"] body { background: var(--bg); }
+
+.app { position: relative; z-index: 1; }
+
 
 /* 虚化：卡片、表盘、顶栏背后的画面 */
 [data-theme="light"] .hero,
@@ -1275,3 +1292,133 @@ body { overflow: hidden; }
 [data-theme="light"] .rings { background: rgba(255, 255, 255, 0.78); }
 
 
+
+/* =========================================================================
+   卡片交互：彩色泡泡 + 眼睛看画模式
+   ========================================================================= */
+
+.hero, .card, .meter { position: relative; }
+.card, .meter { overflow: visible; }
+
+.bubble-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  overflow: visible;
+  border-radius: inherit;
+}
+
+.bubble {
+  position: absolute;
+  left: var(--x);
+  bottom: 10%;
+  width: var(--s);
+  height: var(--s);
+  border-radius: 50%;
+  background: var(--grad);
+  box-shadow:
+    inset 0 0 5px rgba(255, 255, 255, 0.85),
+    0 0 10px rgba(180, 200, 255, 0.35);
+  opacity: 0;
+  animation: bubble-up var(--dur) ease-in var(--delay) forwards;
+}
+
+@keyframes bubble-up {
+  0%   { opacity: 0; transform: translate(0, 0) scale(0.35); }
+  14%  { opacity: 0.95; }
+  62%  { opacity: 0.8; }
+  100% { opacity: 0; transform: translate(var(--dx), -260px) scale(1.08); }
+}
+
+/* 眼睛按钮：圆形透明小卡片 */
+.eye {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.28);
+  color: #334155;
+  cursor: pointer;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  transition: background 0.2s, color 0.2s, border-color 0.2s, transform 0.2s;
+}
+
+[data-theme="dark"] .eye {
+  border-color: rgba(148, 163, 184, 0.4);
+  background: rgba(16, 26, 40, 0.5);
+  color: var(--text-dim);
+}
+
+.eye svg { width: 17px; height: 17px; }
+
+.eye:hover { transform: scale(1.06); border-color: var(--accent); color: var(--accent); }
+
+.eye--corner {
+  position: absolute;
+  right: 16px;
+  bottom: 14px;
+  z-index: 5;
+}
+
+.eye--float {
+  position: fixed;
+  top: 14px;
+  right: 14px;
+  width: 38px;
+  height: 38px;
+  z-index: 70;
+  border-color: rgba(239, 68, 68, 0.75);
+  background: rgba(239, 68, 68, 0.9);
+  color: #fff;
+  box-shadow: 0 10px 30px -10px rgba(239, 68, 68, 0.7);
+}
+
+.eye--float:hover { background: #dc2626; color: #fff; border-color: #fff; }
+
+/* 卡片按高度分组离场：奇数组往左，偶数组往右 */
+.fly-out {
+  transition: transform 0.8s cubic-bezier(0.55, 0, 0.2, 1), opacity 0.6s ease;
+  pointer-events: none;
+}
+
+.fly-left { transform: translateX(-130vw) rotate(-2deg); opacity: 0; }
+.fly-right { transform: translateX(130vw) rotate(2deg); opacity: 0; }
+
+/* 看画时把标题、页脚也收掉 */
+body[data-art="on"] .section__head,
+body[data-art="on"] .foot,
+body[data-art="on"] .banner {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.45s ease;
+}
+
+body[data-art="on"] .art-veil { opacity: 0.32; }
+
+/* 圆环卡片：透明、可拖 */
+.rings {
+  cursor: grab;
+  touch-action: none;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+[data-theme="dark"] .rings { background: rgba(8, 13, 21, 0.18); }
+
+.rings.is-dragging { cursor: grabbing; }
+.rings.is-dragging * { pointer-events: none; }
+
+[data-theme="light"] .rings { background: rgba(255, 255, 255, 0.14); }
+
+
+/* hidden 优先级：eye--float 是 grid，必须显式隐藏 */
+.eye--float[hidden] { display: none; }
+
+/* 调试用：冻住泡泡的一帧，方便截图 */
+.bubble--frozen { animation-play-state: paused; opacity: 0.92; }
+
+body[data-art="on"] .art-veil { opacity: 0.18; }

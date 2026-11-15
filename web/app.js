@@ -198,6 +198,7 @@ function ensureCard(service) {
 
   cardMap.set(service.key, card);
   els.cards.append(card);
+  attachBubbles(card);
   return card;
 }
 
@@ -483,6 +484,7 @@ function mountMeter(key) {
       <span class="meter__hint" id="${key}-hint"></span>
     </div>
     <div class="procs" id="${key}-procs" aria-label="占用进程"></div>`;
+  attachBubbles(panel);
 }
 
 function procRow(proc, peak) {
@@ -758,9 +760,155 @@ function startLoop() {
   }, REFRESH_MS);
 }
 
+/* ------------------------------------------------------------ 背景画：滚到底就停 */
+const artBg = document.getElementById("art-bg");
+const ART_RATIO = 1312 / 1962;   // bg.jpg 的原始比例
+
+function syncArtScroll() {
+  if (document.documentElement.dataset.theme === "dark") return;
+  // cover 语义：图片按视口放大到铺满，真正可滚的部分是「比视口高出来的那截」
+  const coveredHeight = Math.max(window.innerHeight, window.innerWidth * ART_RATIO);
+  const maxShift = Math.max(0, coveredHeight - window.innerHeight);
+  const offset = Math.min(Math.max(0, els.dash.scrollTop), maxShift);
+  artBg.style.transform = `translate3d(0, ${-offset}px, 0)`;
+}
+
+/* ------------------------------------------------------------ 彩色泡泡 */
+function makeBubble(layer, delayOverride, freeze = false) {
+  const bubble = document.createElement("i");
+  bubble.className = "bubble";
+  const hue = Math.round(Math.random() * 360);
+  const size = 18 + Math.random() * 32;
+  const left = 6 + Math.random() * 88;
+  const drift = Math.random() * 90 - 45;
+  const duration = 1.5 + Math.random() * 1.7;
+  const delay = delayOverride ?? Math.random() * 0.35;
+  const c1 = `hsl(${hue} 92% 72% / .62)`;
+  const c2 = `hsl(${(hue + 110) % 360} 92% 74% / .55)`;
+  const c3 = `hsl(${(hue + 210) % 360} 90% 76% / .62)`;
+  bubble.style.cssText =
+    `--x:${left}%;--s:${size}px;--dx:${drift}px;--dur:${duration}s;--delay:${delay}s;` +
+    `--grad:radial-gradient(circle at 32% 28%, rgba(255,255,255,.98), rgba(255,255,255,.16) 44%, transparent 62%),` +
+    `conic-gradient(from 200deg, ${c1}, ${c2}, ${c3}, ${c1})`;
+  layer.append(bubble);
+  if (freeze) {
+    bubble.classList.add("bubble--frozen");
+    return;
+  }
+  setTimeout(() => bubble.remove(), (duration + Math.max(0, delay)) * 1000 + 300);
+}
+
+function attachBubbles(host) {
+  if (host.dataset.bubbles === "1") return;
+  host.dataset.bubbles = "1";
+  const layer = document.createElement("div");
+  layer.className = "bubble-layer";
+  host.append(layer);
+
+  let timer = null;
+  host.addEventListener("pointerenter", () => {
+    if (document.body.dataset.art === "on") return;
+    for (let i = 0; i < 10; i++) makeBubble(layer);
+    timer = setInterval(() => {
+      makeBubble(layer);
+      makeBubble(layer);
+    }, 240);
+  });
+  host.addEventListener("pointerleave", () => {
+    clearInterval(timer);
+    timer = null;
+  });
+}
+
+function spawnDebugBubbles() {
+  document.querySelectorAll(".hero, .card, .meter").forEach((host) => {
+    const layer = host.querySelector(".bubble-layer");
+    if (!layer) return;
+    for (let i = 0; i < 12; i++) makeBubble(layer, -0.5 - Math.random() * 1.0, true);
+  });
+}
+
+/* ------------------------------------------------------------ 眼睛：卡片分组飞走 */
+const eyeBtn = document.getElementById("eye-btn");
+const eyeFloat = document.getElementById("eye-float");
+let artMode = false;
+
+function toggleArtMode(on) {
+  artMode = on;
+  document.body.dataset.art = on ? "on" : "off";
+  eyeFloat.hidden = !on;
+
+  const cards = [...document.querySelectorAll(".hero, .card, .meter")];
+  if (on) {
+    // 按渲染高度分组，从高到低编号；奇数组向左、偶数组向右
+    const groups = new Map();
+    for (const card of cards) {
+      const height = Math.round(card.getBoundingClientRect().height);
+      if (!groups.has(height)) groups.set(height, []);
+      groups.get(height).push(card);
+    }
+    const ordered = [...groups.entries()].sort((a, b) => b[0] - a[0]);
+    ordered.forEach(([, list], index) => {
+      const direction = index % 2 === 0 ? "fly-left" : "fly-right";
+      for (const card of list) {
+        card.style.transitionDelay = `${index * 55}ms`;
+        card.classList.add("fly-out", direction);
+      }
+    });
+  } else {
+    for (const card of cards) {
+      card.style.transitionDelay = "";
+      card.classList.remove("fly-out", "fly-left", "fly-right");
+    }
+  }
+}
+
+/* ------------------------------------------------------------ 圆环：透明、可拖 */
+let ringsDrag = null;
+const RINGS_POS_KEY = "console-rings-pos";
+
+function restoreRingsPosition() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(RINGS_POS_KEY) || "null");
+    if (!saved) return;
+    els.rings.style.left = saved.x + "px";
+    els.rings.style.top = saved.y + "px";
+    els.rings.style.right = "auto";
+  } catch { /* 忽略坏数据 */ }
+}
+
+els.rings.addEventListener("pointerdown", (event) => {
+  const rect = els.rings.getBoundingClientRect();
+  ringsDrag = { dx: event.clientX - rect.left, dy: event.clientY - rect.top };
+  els.rings.classList.add("is-dragging");
+  els.rings.setPointerCapture(event.pointerId);
+  event.preventDefault();
+});
+
+els.rings.addEventListener("pointermove", (event) => {
+  if (!ringsDrag) return;
+  const maxX = window.innerWidth - els.rings.offsetWidth - 4;
+  const maxY = window.innerHeight - els.rings.offsetHeight - 4;
+  const x = Math.max(4, Math.min(maxX, event.clientX - ringsDrag.dx));
+  const y = Math.max(4, Math.min(maxY, event.clientY - ringsDrag.dy));
+  els.rings.style.left = x + "px";
+  els.rings.style.top = y + "px";
+  els.rings.style.right = "auto";
+});
+
+els.rings.addEventListener("pointerup", () => {
+  if (!ringsDrag) return;
+  ringsDrag = null;
+  els.rings.classList.remove("is-dragging");
+  localStorage.setItem(RINGS_POS_KEY, JSON.stringify({
+    x: parseFloat(els.rings.style.left) || 0,
+    y: parseFloat(els.rings.style.top) || 0,
+  }));
+});
+
 /* ------------------------------------------------------------ 主题 & 交互 */
 function initTheme() {
-  // 默认暗色（清单：暗色为主，一档亮色备用）；?theme=light|dark 可强制（截图/演示用）
+  // 默认浅色（清单：暗色为主，一档亮色备用）；?theme=light|dark 可强制（截图/演示用）
   const forced = new URLSearchParams(location.search).get("theme");
   const saved = localStorage.getItem("console-theme-v2");
   document.documentElement.dataset.theme = forced || saved || "light";
@@ -768,12 +916,22 @@ function initTheme() {
     const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
     document.documentElement.dataset.theme = next;
     localStorage.setItem("console-theme-v2", next);
+    syncArtScroll();
   });
 }
 
 els.refresh.addEventListener("click", refresh);
 els.pickConfirm.addEventListener("click", confirmLoad);
 els.pickCancel.addEventListener("click", () => els.loadDialog.close());
+
+document.body.dataset.art = "off";
+attachBubbles(document.querySelector(".hero"));
+restoreRingsPosition();
+els.dash.addEventListener("scroll", syncArtScroll, { passive: true });
+window.addEventListener("resize", syncArtScroll);
+eyeBtn.addEventListener("click", () => toggleArtMode(true));
+eyeFloat.addEventListener("click", () => toggleArtMode(false));
+
 document.addEventListener("keydown", (event) => {
   if (event.key === "r" || event.key === "R") {
     if (event.target instanceof HTMLInputElement) return;
@@ -784,13 +942,31 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden) refresh();
 });
 
-// 深链：?open=ollama 直接打开模型弹层
-if (new URLSearchParams(location.search).get("open") === "ollama") {
+// 深链：?open=ollama 直接打开模型弹层；?art=1 / ?bubbles=1 用于验收截图
+const params = new URLSearchParams(location.search);
+if (params.get("open") === "ollama") {
   setTimeout(openOllamaDialog, 400);
+}
+if (params.get("art") === "1") {
+  setTimeout(() => toggleArtMode(true), 600);
+}
+if (params.get("bubbles") === "1") {
+  setTimeout(spawnDebugBubbles, 700);
+}
+if (params.get("scroll")) {
+  setTimeout(() => {
+    els.dash.scrollTop = Number(params.get("scroll")) || 0;
+    syncArtScroll();
+  }, 800);
 }
 
 initTheme();
+syncArtScroll();
 startLoop();
+
+
+
+
 
 
 
