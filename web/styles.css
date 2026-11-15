@@ -1197,7 +1197,11 @@ body { overflow: hidden; }
 /* 背景画是独立的一层：JS 让它跟着滚动，滚到图底就停住 */
 .art-bg {
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100vh;
+  min-height: 100vh;
   z-index: 0;
   pointer-events: none;
   background: #f2f5f9 url("/assets/bg.jpg") center top / cover no-repeat;
@@ -1422,3 +1426,116 @@ body[data-art="on"] .art-veil { opacity: 0.32; }
 .bubble--frozen { animation-play-state: paused; opacity: 0.92; }
 
 body[data-art="on"] .art-veil { opacity: 0.18; }
+
+
+/* =========================================================================
+   悬停：上浮 + 彩虹描边 + 高光扫过（所有卡片，包括纯展示卡）
+   ========================================================================= */
+
+.hero, .card, .meter {
+  transition:
+    transform 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.15),
+    box-shadow 0.3s ease,
+    border-color 0.3s ease;
+}
+
+.hero:hover, .card:hover, .meter:hover,
+.hero.force-hover, .card.force-hover, .meter.force-hover {
+  transform: translateY(-6px);
+  box-shadow: 0 26px 55px -28px rgba(76, 61, 140, 0.55);
+}
+
+/* 彩虹描边：只在悬停时出现，色相缓慢流转 */
+.hero::before, .card::before, .meter::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  z-index: 6;
+  padding: 1.5px;
+  border-radius: inherit;
+  background: conic-gradient(from 0deg,
+    #ff9a9e, #fad0c4, #fbc2eb, #a18cd1,
+    #84fab0, #8fd3f4, #ff9a9e);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+          mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+          mask-composite: exclude;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease;
+}
+
+.hero:hover::before, .card:hover::before, .meter:hover::before,
+.hero.force-hover::before, .card.force-hover::before, .meter.force-hover::before {
+  opacity: 0.95;
+  animation: glow-hue 4s linear infinite;
+}
+
+@keyframes glow-hue {
+  from { filter: hue-rotate(0deg); }
+  to { filter: hue-rotate(360deg); }
+}
+
+/* 一道高光扫过卡片，给玻璃一点反光 */
+.sheen-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.sheen {
+  position: absolute;
+  top: -10%;
+  bottom: -10%;
+  left: -60%;
+  width: 45%;
+  background: linear-gradient(100deg,
+    transparent, rgba(255, 255, 255, 0.55) 48%, transparent);
+  transform: skewX(-14deg);
+  opacity: 0;
+}
+
+.hero:hover .sheen, .card:hover .sheen, .meter:hover .sheen,
+.hero.force-hover .sheen, .card.force-hover .sheen, .meter.force-hover .sheen {
+  opacity: 1;
+  animation: sheen-sweep 0.85s ease;
+}
+
+@keyframes sheen-sweep {
+  from { left: -60%; }
+  to { left: 115%; }
+}
+
+/* 复位：从两侧滑回 + 淡入，带一点回弹 */
+.returning {
+  transition:
+    transform 0.85s cubic-bezier(0.2, 1.15, 0.3, 1),
+    opacity 0.55s ease !important;
+}
+
+/* 看画模式的提示 */
+.art-hint {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  padding: 7px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.55);
+  color: #475569;
+  font-size: 11.5px;
+  letter-spacing: 0.02em;
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.4s ease;
+  z-index: 60;
+}
+
+body[data-art="on"] .art-hint { opacity: 1; }
+

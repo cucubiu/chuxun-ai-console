@@ -764,11 +764,18 @@ function startLoop() {
 const artBg = document.getElementById("art-bg");
 const ART_RATIO = 1312 / 1962;   // bg.jpg 的原始比例
 
+function artCoveredHeight() {
+  // cover 语义：图片按视口放大到铺满，真正可滚的是「比视口高出来的那截」
+  return Math.max(window.innerHeight, window.innerWidth * ART_RATIO);
+}
+
+function syncArtSize() {
+  artBg.style.height = artCoveredHeight() + "px";
+}
+
 function syncArtScroll() {
   if (document.documentElement.dataset.theme === "dark") return;
-  // cover 语义：图片按视口放大到铺满，真正可滚的部分是「比视口高出来的那截」
-  const coveredHeight = Math.max(window.innerHeight, window.innerWidth * ART_RATIO);
-  const maxShift = Math.max(0, coveredHeight - window.innerHeight);
+  const maxShift = Math.max(0, artCoveredHeight() - window.innerHeight);
   const offset = Math.min(Math.max(0, els.dash.scrollTop), maxShift);
   artBg.style.transform = `translate3d(0, ${-offset}px, 0)`;
 }
@@ -801,6 +808,11 @@ function makeBubble(layer, delayOverride, freeze = false) {
 function attachBubbles(host) {
   if (host.dataset.bubbles === "1") return;
   host.dataset.bubbles = "1";
+  const sheenLayer = document.createElement("div");
+  sheenLayer.className = "sheen-layer";
+  sheenLayer.innerHTML = '<i class="sheen"></i>';
+  host.append(sheenLayer);
+
   const layer = document.createElement("div");
   layer.className = "bubble-layer";
   host.append(layer);
@@ -832,6 +844,7 @@ function spawnDebugBubbles() {
 const eyeBtn = document.getElementById("eye-btn");
 const eyeFloat = document.getElementById("eye-float");
 let artMode = false;
+let artGroups = [];
 
 function toggleArtMode(on) {
   artMode = on;
@@ -848,6 +861,7 @@ function toggleArtMode(on) {
       groups.get(height).push(card);
     }
     const ordered = [...groups.entries()].sort((a, b) => b[0] - a[0]);
+    artGroups = ordered.map(([, list]) => list);
     ordered.forEach(([, list], index) => {
       const direction = index % 2 === 0 ? "fly-left" : "fly-right";
       for (const card of list) {
@@ -856,10 +870,21 @@ function toggleArtMode(on) {
       }
     });
   } else {
-    for (const card of cards) {
-      card.style.transitionDelay = "";
-      card.classList.remove("fly-out", "fly-left", "fly-right");
-    }
+    const groups = artGroups.length ? artGroups : [cards];
+    groups.forEach((list, groupIndex) => {
+      for (const card of list) {
+        card.classList.add("returning");
+        card.style.transitionDelay = `${groupIndex * 70}ms`;
+        card.classList.remove("fly-out", "fly-left", "fly-right");
+      }
+    });
+    setTimeout(() => {
+      document.querySelectorAll(".returning").forEach((card) => {
+        card.classList.remove("returning");
+        card.style.transitionDelay = "";
+      });
+      artGroups = [];
+    }, 1200);
   }
 }
 
@@ -928,14 +953,18 @@ document.body.dataset.art = "off";
 attachBubbles(document.querySelector(".hero"));
 restoreRingsPosition();
 els.dash.addEventListener("scroll", syncArtScroll, { passive: true });
-window.addEventListener("resize", syncArtScroll);
+window.addEventListener("resize", () => { syncArtSize(); syncArtScroll(); });
 eyeBtn.addEventListener("click", () => toggleArtMode(true));
 eyeFloat.addEventListener("click", () => toggleArtMode(false));
 
 document.addEventListener("keydown", (event) => {
+  if (event.target instanceof HTMLInputElement) return;
   if (event.key === "r" || event.key === "R") {
-    if (event.target instanceof HTMLInputElement) return;
     refresh();
+  }
+  if (event.key === "a" || event.key === "A") {
+    event.preventDefault();
+    toggleArtMode(!artMode);
   }
 });
 document.addEventListener("visibilitychange", () => {
@@ -950,6 +979,15 @@ if (params.get("open") === "ollama") {
 if (params.get("art") === "1") {
   setTimeout(() => toggleArtMode(true), 600);
 }
+if (params.get("artcycle") === "1") {
+  setTimeout(() => toggleArtMode(true), 500);
+  setTimeout(() => toggleArtMode(false), 1800);
+}
+if (params.get("hover") === "1") {
+  setTimeout(() => {
+    document.querySelectorAll(".hero, .card, .meter").forEach((el) => el.classList.add("force-hover"));
+  }, 700);
+}
 if (params.get("bubbles") === "1") {
   setTimeout(spawnDebugBubbles, 700);
 }
@@ -961,8 +999,12 @@ if (params.get("scroll")) {
 }
 
 initTheme();
+syncArtSize();
 syncArtScroll();
 startLoop();
+
+
+
 
 
 
