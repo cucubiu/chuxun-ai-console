@@ -1,0 +1,497 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""本地 AI 控制台 · P0 骨架（零第三方依赖）
+
+职责只有三件：
+  1. 并发探活 Ollama / ComfyUI / 工作台 / AstrBot / VCClient（以端口为准）
+  2. 聚合 GPU 显存占用（见 gpu.py：DXGI + PDH，nvidia-smi 在这台 AMD 机上不存在）
+  3. 托管单页前端
+
+启动：双击 start-console.bat，或 python console_server.py [--port 9000] [--no-browser]
+
+接口：
+  GET /api/status   五服务状态 + 显存（页面一次请求画完）
+  GET /api/vram     只取显存
+  GET /api/health   控制台自检
+  GET /             前端页面
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import platform
+import socket
+import sys
+import threading
+import time
+import webbrowser
+from concurrent.futures import ThreadPoolExecutor
+from http import HTTPStatus
+from http.client import HTTPConnection, HTTPException
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
+
+import config
+import actions
+import gpu
+import icons
+import memory
+import procs
+
+STARTED_AT = time.time()
+
+STATUS_ONLINE = "online"
+STATUS_DEGRADED = "degraded"
+STATUS_OFFLINE = "offline"
+
+CONTENT_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".ico": "image/x-icon",
+    ".txt": "text/plain; charset=utf-8",
+    ".woff2": "font/woff2",
+}
+
+QUIET = False
+
+
+# ---------------------------------------------------------------- 探活
+def _tcp_alive(port: int, timeout: float) -> bool:
+    """端口在监听 = 服务在跑（进程名不可靠，见交接说明第 2 节）。"""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.settimeout(timeout)
+    try:
+        return sock.connect_ex(("127.0.0.1", port)) == 0
+    except OSError:
+        return False
+    finally:
+        sock.close()
+
+
+def _http_get(port: int, path: str, timeout: float) -> tuple[int, bytes]:
+    conn = HTTPConnection("127.0.0.1", port, timeout=timeout)
+    try:
+        conn.request("GET", path or "/", headers={
+            "Host": f"127.0.0.1:{port}",
+            "User-Agent": f"local-ai-console/{config.CONSOLE_VERSION}",
+            "Accept": "*/*",
+            "Connection": "close",
+        })
+        response = conn.getresponse()
+        body = response.read(65536)  # 只看前 64KB，模型清单够用
+        return response.status, body
+    finally:
+        conn.close()
+
+
+def _json_body(body: bytes) -> dict:
+    try:
+        return json.loads(body.decode("utf-8", "replace"))
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return {}
+
+
+def _gib(size: float | int | None) -> float:
+    return round((size or 0) / 1024 ** 3, 1)
+
+
+def _detail_ollama(port: int) -> str | None:
+    status, body = _http_get(port, "/api/tags", config.DETAIL_TIMEOUT)
+    if status != 200:
+        return None
+    models = _json_body(body).get("models") or []
+    parts = [f"{len(models)} 个模型已安装"] if models else ["无模型"]
+
+    status, body = _http_get(port, "/api/ps", config.DETAIL_TIMEOUT)
+    if status == 200:
+        loaded = _json_body(body).get("models") or []
+        if loaded:
+            names = "、".join(
+                f"{m.get('name', '?')} {_gib(m.get('size_vram'))}G" for m in loaded
+            )
+            parts.append(f"正在吃显存：{names}")
+        else:
+            parts.append("显存里没有常驻模型")
+    return " · ".join(parts)
+
+
+def _detail_comfyui(port: int) -> str | None:
+    status, body = _http_get(port, "/system_stats", config.DETAIL_TIMEOUT)
+    if status != 200:
+        return None
+    devices = _json_body(body).get("devices") or []
+    if not devices:
+        return None
+    device = devices[0]
+    if device.get("vram_total"):
+        return f"ComfyUI 视角：{_gib(device.get('vram_free'))}G 空闲 / {_gib(device.get('vram_total'))}G"
+    return None
+
+
+DETAIL_COLLECTORS = {
+    "ollama": _detail_ollama,
+    "comfyui": _detail_comfyui,
+}
+
+
+def _decorate_processes(rows: list[dict]) -> list[dict]:
+    """给进程补两个前端要用的字段：图标地址、是不是 AI 服务。"""
+    out = []
+    for row in rows:
+        exe = row.get("exe")
+        name = (row.get("name") or "").lower()
+        by_path = bool(exe) and exe.lower().startswith(config.AI_ROOTS)
+        out.append({
+            **row,
+            "icon": f"/api/icon?pid={row.get('pid')}",
+            "ai_related": by_path or name in config.AI_PROCESS_NAMES,
+        })
+    return out
+
+
+def memory_payload() -> dict:
+    data = memory.snapshot()
+    data["processes"] = _decorate_processes(data.get("processes") or [])
+    return data
+
+
+def ollama_models_payload() -> dict:
+    """Ollama 没有网页界面，模型清单在控制台里就地展示（P1 的地基）。"""
+    port = int(config.SERVICE_BY_KEY["ollama"]["port"])
+    try:
+        code, body = _http_get(port, "/api/tags", 1.5)
+    except (OSError, HTTPException) as exc:
+        return {"ok": False, "error": f"Ollama 不可达：{exc}", "models": []}
+    if code != 200:
+        return {"ok": False, "error": f"Ollama 返回 HTTP {code}", "models": []}
+    payload = _json_body(body)
+    models = []
+    for item in payload.get("models") or []:
+        details = item.get("details") or {}
+        models.append({
+            "name": item.get("name"),
+            "size": item.get("size"),
+            "modified_at": item.get("modified_at"),
+            "parameter_size": details.get("parameter_size"),
+            "family": details.get("family"),
+        })
+    models.sort(key=lambda m: -(m.get("size") or 0))
+    return {"ok": True, "models": models, "count": len(models)}
+
+
+def probe_service(service: dict) -> dict:
+    port = int(service["port"])
+    started = time.perf_counter()
+
+    base = {
+        "key": service["key"],
+        "name": service["name"],
+        "role": service.get("role"),
+        "port": port,
+        "ui": service.get("ui") or f"http://127.0.0.1:{port}",
+        "web_ui": service.get("web_ui", True),
+        "note": service.get("note"),
+        "accent": service.get("accent"),
+        "health": service.get("health"),
+    }
+
+    if not _tcp_alive(port, config.CONNECT_TIMEOUT):
+        base.update(status=STATUS_OFFLINE, latency_ms=None, detail="端口未监听")
+        return base
+
+    status = STATUS_ONLINE
+    detail = "端口监听中"
+    health_path = service.get("health")
+    if health_path:
+        try:
+            code, _body = _http_get(port, health_path, config.HTTP_TIMEOUT)
+            if 200 <= code < 400:
+                detail = "接口正常"
+            else:
+                status = STATUS_DEGRADED
+                detail = f"端口在、接口返回 HTTP {code}"
+        except (OSError, HTTPException):
+            # 典型场景：ComfyUI 冷启动中、服务卡死 —— 黄灯比红灯更诚实
+            status = STATUS_DEGRADED
+            detail = "端口在、接口没应答"
+
+    collector = DETAIL_COLLECTORS.get(service.get("detail") or "")
+    if status == STATUS_ONLINE and collector:
+        try:
+            extra = collector(port)
+            if extra:
+                detail = extra
+        except (OSError, HTTPException, ValueError):
+            pass
+
+    # 纯 API 服务（没有网页界面）在详情里标出来，卡片上就不用再占一块地方
+    if not service.get("web_ui", True) and detail:
+        detail = f"纯 API · {detail}"
+
+    base.update(
+        status=status,
+        latency_ms=round((time.perf_counter() - started) * 1000),
+        detail=detail,
+    )
+    return base
+
+
+def probe_all() -> list[dict]:
+    with ThreadPoolExecutor(max_workers=config.PROBE_WORKERS) as pool:
+        return list(pool.map(probe_service, config.SERVICES))
+
+
+def status_payload() -> dict:
+    services = probe_all()
+    summary = {
+        STATUS_ONLINE: sum(1 for s in services if s["status"] == STATUS_ONLINE),
+        STATUS_DEGRADED: sum(1 for s in services if s["status"] == STATUS_DEGRADED),
+        STATUS_OFFLINE: sum(1 for s in services if s["status"] == STATUS_OFFLINE),
+        "total": len(services),
+    }
+    vram = gpu.snapshot()
+    vram["processes"] = _decorate_processes(vram.get("processes") or [])
+
+    # 每个服务自己的显存/内存（卡片左下角那两个数字）
+    vram_map = {int(pid): int(size) for pid, size in (vram.get("process_map") or {}).items()}
+    ollama_online = any(
+        s["key"] == "ollama" and s["status"] != STATUS_OFFLINE for s in services
+    )
+    loaded_models = actions.ollama_models() if ollama_online else []
+    for service in services:
+        service["usage"] = actions.service_usage(service, vram_map, loaded_models)
+        service["loadable"] = True
+        service["unloadable"] = True
+
+    return {
+        "ts": time.time(),
+        "version": config.CONSOLE_VERSION,
+        "uptime_s": round(time.time() - STARTED_AT),
+        "host": {
+            "name": socket.gethostname(),
+            "platform": f"{platform.system()} {platform.release()}",
+            "python": platform.python_version(),
+        },
+        "summary": summary,
+        "services": services,
+        "vram": vram,
+        "memory": memory_payload(),
+        "limits": {
+            "vram_warn": config.VRAM_WARN,
+            "vram_danger": config.VRAM_DANGER,
+            "mem_warn": config.MEM_WARN,
+            "mem_danger": config.MEM_DANGER,
+        },
+    }
+
+
+# ---------------------------------------------------------------- HTTP
+class ConsoleHandler(BaseHTTPRequestHandler):
+    server_version = f"LocalAIConsole/{config.CONSOLE_VERSION}"
+    protocol_version = "HTTP/1.1"
+
+    # -- 响应小工具 ------------------------------------------------
+    def _send(self, code: int, body: bytes, content_type: str,
+              extra: dict | None = None, cache: str = "no-store") -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", cache)
+        for key, value in (extra or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _json(self, payload: dict, code: int = HTTPStatus.OK) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self._send(code, body, "application/json; charset=utf-8")
+
+    def _error(self, code: int, message: str) -> None:
+        self._json({"error": message, "code": int(code)}, code)
+
+    # -- 路由 ------------------------------------------------------
+    def do_GET(self) -> None:  # noqa: N802 - http.server 约定
+        path = urlparse(self.path).path
+        try:
+            if path == "/api/status":
+                self._json(status_payload())
+            elif path == "/api/vram":
+                self._json(gpu.snapshot())
+            elif path == "/api/memory":
+                self._json(memory_payload())
+            elif path == "/api/ollama/models":
+                self._json(ollama_models_payload())
+            elif path == "/api/icon":
+                self._icon()
+            elif path == "/api/health":
+                self._json({
+                    "ok": True,
+                    "service": "local-ai-console",
+                    "version": config.CONSOLE_VERSION,
+                    "uptime_s": round(time.time() - STARTED_AT),
+                })
+            elif path.startswith("/api/"):
+                self._error(HTTPStatus.NOT_FOUND, f"未知接口 {path}")
+            else:
+                self._static(path)
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except Exception as exc:  # noqa: BLE001 - 接口层兜底，别让一页错误拖死服务
+            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"内部错误：{exc}")
+
+    def _icon(self) -> None:
+        """进程图标：?pid= 或 ?path=，统一回 PNG（读不到给占位图）。"""
+        query = parse_qs(urlparse(self.path).query)
+        path = None
+        pid = (query.get("pid") or [""])[0]
+        if pid.isdigit():
+            path = procs.path_of(int(pid))
+        if not path:
+            raw = unquote((query.get("path") or [""])[0])
+            if raw and os.path.isfile(raw):
+                path = raw
+        self._send(HTTPStatus.OK, icons.png_for_path(path), "image/png",
+                   cache="public, max-age=86400")
+
+    def do_HEAD(self) -> None:  # noqa: N802
+        self.do_GET()
+
+    def do_POST(self) -> None:  # noqa: N802
+        path = urlparse(self.path).path
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(length) if length else b""
+            payload = json.loads(raw.decode("utf-8") or "{}") if raw else {}
+        except (ValueError, UnicodeDecodeError):
+            self._error(HTTPStatus.BAD_REQUEST, "请求体不是合法 JSON")
+            return
+
+        try:
+            parts = [part for part in path.strip("/").split("/") if part]
+            if len(parts) == 4 and parts[:2] == ["api", "service"] \
+                    and parts[3] in ("load", "unload"):
+                key, action = parts[2], parts[3]
+                handler = actions.load_service if action == "load" else actions.unload_service
+                result = handler(key)
+                result["key"] = key
+                self._json(result)
+            elif path == "/api/unload":
+                keys = payload.get("keys") or []
+                if not isinstance(keys, list):
+                    self._error(HTTPStatus.BAD_REQUEST, "keys 必须是数组")
+                    return
+                results = actions.unload_many([str(k) for k in keys])
+                self._json({
+                    "ok": all(r.get("ok") for r in results),
+                    "results": results,
+                })
+            else:
+                self._error(HTTPStatus.NOT_FOUND, f"未知接口 {path}")
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except Exception as exc:  # noqa: BLE001
+            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"动作失败：{exc}")
+
+    def _static(self, path: str) -> None:
+        rel = "index.html" if path in ("/", "") else unquote(path.lstrip("/"))
+        target = (config.WEB_DIR / rel).resolve()
+        try:
+            target.relative_to(config.WEB_DIR.resolve())
+        except ValueError:
+            self._error(HTTPStatus.FORBIDDEN, "路径越界")
+            return
+        if not target.is_file():
+            if path in ("/", "/index.html"):
+                self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "找不到 web/index.html")
+            else:
+                self._error(HTTPStatus.NOT_FOUND, f"找不到 {rel}")
+            return
+        content_type = CONTENT_TYPES.get(target.suffix.lower(), "application/octet-stream")
+        self._send(HTTPStatus.OK, target.read_bytes(), content_type)
+
+    # -- 日志 ------------------------------------------------------
+    def log_message(self, fmt: str, *args) -> None:  # noqa: A003
+        if QUIET:
+            return
+        stamp = time.strftime("%H:%M:%S")
+        sys.stdout.write(f"[{stamp}] {fmt % args}\n")
+        sys.stdout.flush()
+
+
+# ---------------------------------------------------------------- 启动
+class ConsoleServer(ThreadingHTTPServer):
+    """Windows 上 SO_REUSEADDR 允许同端口重复绑定（老进程悄悄截走请求），
+    所以这里显式关掉：端口被占时宁可启动失败，也不要出现两个实例。"""
+
+    allow_reuse_address = False
+    daemon_threads = True
+
+
+BANNER = r"""
+  ___  _   _  ____  ____  _____  __     ___   ____
+ |_ _|| | | |/ ___||  _ \|_   _| \ \   / / | |  _ \
+  | | | | | |\___ \| |_) | | |    \ \ / /| | | | | |
+  | | | |_| | ___) |  _ <  | |     \ V / | | | |_| |
+ |___| \___/ |____/|_| \_\ |_|      \_/  |_| |____/
+"""
+
+
+def _print_banner(host: str, port: int) -> None:
+    url = f"http://{host}:{port}/"
+    print(BANNER)
+    print(f"  {config.CONSOLE_NAME} v{config.CONSOLE_VERSION} · P0 骨架")
+    print(f"  地址   {url}")
+    print(f"  服务   " + " / ".join(f"{s['name']}:{s['port']}" for s in config.SERVICES))
+    print(f"  显存   {gpu.snapshot()['adapter'] or '未识别'}")
+    print("  退出   Ctrl+C（关窗口即退出，不会误杀其它服务）")
+    print()
+
+
+def main(argv: list[str] | None = None) -> int:
+    global QUIET
+    parser = argparse.ArgumentParser(description="本地 AI 控制台（P0：状态面板 + 显存）")
+    parser.add_argument("--host", default=config.CONSOLE_HOST, help="默认 127.0.0.1（只给本机看）")
+    parser.add_argument("--port", type=int, default=config.CONSOLE_PORT, help="默认 9000")
+    parser.add_argument("--no-browser", action="store_true", help="不要自动开浏览器")
+    parser.add_argument("--quiet", action="store_true", help="不打印每条请求日志")
+    args = parser.parse_args(argv)
+    QUIET = args.quiet
+
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except AttributeError:  # 非 tty / 老环境
+        pass
+
+    try:
+        httpd = ConsoleServer((args.host, args.port), ConsoleHandler)
+    except OSError as exc:
+        print(f"启动失败：端口 {args.port} 起不来 —— {exc}")
+        print("多半是已有实例在跑。用端口确认（不要按进程名找）：")
+        print(f'  Get-NetTCPConnection -State Listen -LocalPort {args.port}')
+        return 1
+    httpd.daemon_threads = True
+
+    _print_banner(args.host, args.port)
+    url = f"http://{args.host}:{args.port}/"
+    if not args.no_browser:
+        threading.Timer(0.5, lambda: webbrowser.open(url)).start()
+
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\n控制台已退出（各服务仍在运行）")
+    finally:
+        httpd.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

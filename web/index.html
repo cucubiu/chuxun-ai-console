@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>本地 AI 控制台</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230b1220'/><circle cx='16' cy='16' r='6' fill='%232dd4bf'/></svg>">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app" id="app" data-stage="closed" data-mode="full">
+
+    <!-- 左侧：控制台本体（可被拖窄） -->
+    <div class="dash" id="dash">
+      <div class="page">
+        <header class="hero">
+          <div class="hero__aura" aria-hidden="true"></div>
+          <div class="hero__grid" aria-hidden="true"></div>
+
+          <div class="hero__top">
+            <div class="brand">
+              <span class="brand__mark">本地 AI 控制台</span>
+              <span class="brand__sub">LOCAL AI CONSOLE · P1</span>
+            </div>
+            <div class="hero__actions">
+              <span class="pill" id="summary-pill" aria-live="polite">正在探测…</span>
+              <button class="btn" id="refresh-btn" type="button" title="刷新（R）">
+                <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                刷新
+              </button>
+              <button class="btn btn--icon" id="theme-btn" type="button" title="切换亮/暗主题" aria-label="切换主题">
+                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="4.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 3v2.4M12 18.6V21M3 12h2.4M18.6 12H21M5.6 5.6l1.7 1.7M16.7 16.7l1.7 1.7M18.4 5.6l-1.7 1.7M7.3 16.7l-1.7 1.7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <h1 class="hero__title">把六个本地 AI 服务<br><span>收进一个面板</span></h1>
+          <p class="hero__lead">
+            点卡片加载，界面就在右边展开；拖中间的边栏决定谁占多大。
+            <span class="hero__hint">右上角 ↗ 才是去外部窗口</span>
+          </p>
+
+          <div class="hero__meta">
+            <span class="meta-item" id="meta-host">—</span>
+            <span class="meta-item" id="meta-updated">—</span>
+            <span class="meta-item" id="meta-version">—</span>
+          </div>
+        </header>
+
+        <div class="banner" id="banner" role="status" hidden></div>
+
+        <section class="section section--services" aria-labelledby="services-title">
+          <div class="section__head">
+            <h2 id="services-title">服务状态</h2>
+            <span class="section__note">点卡片 = 加载并打开 · 右下角 = 卸载 · ↗ = 外部打开</span>
+          </div>
+          <div class="cards" id="cards"><!-- 卡片由 app.js 渲染 --></div>
+        </section>
+
+        <div class="meters">
+          <section class="section section--meters" aria-labelledby="vram-title">
+            <div class="section__head">
+              <h2 id="vram-title">显存</h2>
+              <span class="section__note">DXGI + PDH · 这台 AMD 卡没有 nvidia-smi</span>
+            </div>
+            <article class="meter" data-meter="vram" id="vram-panel"></article>
+          </section>
+
+          <section class="section section--meters" aria-labelledby="ram-title">
+            <div class="section__head">
+              <h2 id="ram-title">内存</h2>
+              <span class="section__note">物理内存 · 按进程工作集归因</span>
+            </div>
+            <article class="meter" data-meter="ram" id="ram-panel"></article>
+          </section>
+        </div>
+
+        <footer class="foot">
+          <p>生图前卸 9B，变声前关 ComfyUI —— 16GB 卡上两个大件同时跑，驱动会直接重置（Display 4101）。</p>
+          <p class="foot__meta" id="foot-meta">—</p>
+        </footer>
+      </div>
+    </div>
+
+    <!-- 可拖动边界 -->
+    <div class="splitter" id="splitter" hidden role="separator" aria-orientation="vertical" tabindex="0" aria-label="拖动调整控制台与服务界面宽度">
+      <span class="splitter__grip" aria-hidden="true"></span>
+    </div>
+
+    <!-- 右侧：内嵌服务界面 -->
+    <section class="stage" id="stage" hidden aria-label="服务界面">
+      <header class="stage__bar">
+        <span class="stage__icon" id="stage-icon"></span>
+        <span class="stage__titles">
+          <strong id="stage-title">—</strong>
+          <span class="stage__sub" id="stage-sub"></span>
+        </span>
+        <span class="stage__state" id="stage-state">启动中</span>
+        <div class="stage__actions">
+          <button class="btn btn--sm" id="stage-reload" type="button">刷新</button>
+          <button class="btn btn--sm" id="stage-external" type="button">外部打开 ↗</button>
+          <button class="btn btn--sm btn--icon" id="stage-close" type="button" aria-label="关闭服务界面">✕</button>
+        </div>
+      </header>
+      <div class="stage__body">
+        <iframe id="stage-frame" title="服务界面" src="about:blank" referrerpolicy="no-referrer"></iframe>
+        <div class="stage__placeholder" id="stage-placeholder">
+          <div class="stage__spinner" aria-hidden="true"></div>
+          <p class="stage__ph-title" id="stage-ph-title">正在启动…</p>
+          <p class="stage__ph-note" id="stage-ph-note">服务起来后这里会自动显示界面；若一直空白，点右上角「外部打开」</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 拖到底时显示的圆环 -->
+    <div class="rings" id="rings" hidden>
+      <div class="ring" data-ring="vram">
+        <svg viewBox="0 0 44 44" aria-hidden="true">
+          <circle class="ring__track" cx="22" cy="22" r="18"></circle>
+          <circle class="ring__bar" cx="22" cy="22" r="18"></circle>
+        </svg>
+        <span class="ring__pct">0%</span>
+        <span class="ring__label">显存</span>
+      </div>
+      <div class="ring" data-ring="ram">
+        <svg viewBox="0 0 44 44" aria-hidden="true">
+          <circle class="ring__track" cx="22" cy="22" r="18"></circle>
+          <circle class="ring__bar" cx="22" cy="22" r="18"></circle>
+        </svg>
+        <span class="ring__pct">0%</span>
+        <span class="ring__label">内存</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 互斥窗口：加载前先决定卸载谁 -->
+  <dialog class="dialog dialog--pick" id="load-dialog" aria-labelledby="pick-title">
+    <form method="dialog" class="dialog__head">
+      <h3 id="pick-title">先卸载哪些服务？</h3>
+      <button class="dialog__close" value="cancel" aria-label="关闭">✕</button>
+    </form>
+    <p class="dialog__note" id="pick-note"></p>
+    <div class="pick" id="pick-list"></div>
+    <div class="dialog__actions">
+      <button class="btn" id="pick-cancel" type="button">取消</button>
+      <button class="btn btn--primary" id="pick-confirm" type="button">确定</button>
+    </div>
+  </dialog>
+
+  <!-- 纯 API 服务（Ollama）的详情弹层 -->
+  <dialog class="dialog" id="detail-dialog" aria-labelledby="dlg-title">
+    <form method="dialog" class="dialog__head">
+      <h3 id="dlg-title">服务详情</h3>
+      <button class="dialog__close" value="close" aria-label="关闭">✕</button>
+    </form>
+    <p class="dialog__note" id="dlg-note"></p>
+    <div class="dialog__body" id="dlg-body"></div>
+  </dialog>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

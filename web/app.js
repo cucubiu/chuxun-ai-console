@@ -1,0 +1,795 @@
+/* 本地 AI 控制台 · 前端逻辑（无框架、无构建，改完刷新即生效） */
+
+const REFRESH_MS = 3000;
+const STATUS_TEXT = { online: "在线", degraded: "无响应", offline: "离线" };
+const METER_HINTS = {
+  vram: {
+    ok: "还有余量，但仍只建议同时开一个吃显存的大件",
+    warn: "余量不多：生图前先卸 9B，变声前先关 ComfyUI",
+    danger: "已经到红线：再开一个大件，AMD 驱动会重置（Display 4101）",
+  },
+  ram: {
+    ok: "内存不是显存：模型权重在显存，进程和缓存吃的是这里",
+    warn: "内存过半：浏览器标签页和 Python 子进程是常见大头",
+    danger: "内存吃紧：系统会开始把页面文件当内存用，速度掉一个量级",
+  },
+};
+
+const els = {
+  app: document.getElementById("app"),
+  dash: document.getElementById("dash"),
+  splitter: document.getElementById("splitter"),
+  stage: document.getElementById("stage"),
+  stageIcon: document.getElementById("stage-icon"),
+  stageTitle: document.getElementById("stage-title"),
+  stageSub: document.getElementById("stage-sub"),
+  stageState: document.getElementById("stage-state"),
+  stageReload: document.getElementById("stage-reload"),
+  stageExternal: document.getElementById("stage-external"),
+  stageClose: document.getElementById("stage-close"),
+  stageFrame: document.getElementById("stage-frame"),
+  stagePlaceholder: document.getElementById("stage-placeholder"),
+  phTitle: document.getElementById("stage-ph-title"),
+  phNote: document.getElementById("stage-ph-note"),
+  rings: document.getElementById("rings"),
+  cards: document.getElementById("cards"),
+  pill: document.getElementById("summary-pill"),
+  refresh: document.getElementById("refresh-btn"),
+  theme: document.getElementById("theme-btn"),
+  banner: document.getElementById("banner"),
+  metaHost: document.getElementById("meta-host"),
+  metaUpdated: document.getElementById("meta-updated"),
+  metaVersion: document.getElementById("meta-version"),
+  footMeta: document.getElementById("foot-meta"),
+  dialog: document.getElementById("detail-dialog"),
+  dlgTitle: document.getElementById("dlg-title"),
+  dlgNote: document.getElementById("dlg-note"),
+  dlgBody: document.getElementById("dlg-body"),
+  loadDialog: document.getElementById("load-dialog"),
+  pickTitle: document.getElementById("pick-title"),
+  pickNote: document.getElementById("pick-note"),
+  pickList: document.getElementById("pick-list"),
+  pickConfirm: document.getElementById("pick-confirm"),
+  pickCancel: document.getElementById("pick-cancel"),
+  toasts: document.getElementById("toasts"),
+};
+
+const cardMap = new Map();
+const serviceMap = new Map();
+let inFlight = false;
+let actionBusy = false;
+let pendingTarget = null;
+let deepLinkOpened = false;
+
+/* 右侧内嵌面板 */
+const STAGE_MIN = 280;
+let stageKey = null;
+let dragState = null;
+const lastLimits = { vram_warn: 0.7, vram_danger: 0.88, mem_warn: 0.75, mem_danger: 0.9 };
+
+/* ------------------------------------------------------------ 小工具 */
+const fmtGB = (bytes) => ((bytes || 0) / 1024 ** 3).toFixed(1) + " GB";
+
+const fmtShort = (bytes) => {
+  const value = Number(bytes || 0);
+  if (value >= 1024 ** 3) return (value / 1024 ** 3).toFixed(1) + "G";
+  if (value >= 1024 ** 2) return Math.round(value / 1024 ** 2) + "M";
+  if (value > 0) return Math.max(1, Math.round(value / 1024)) + "K";
+  return "0";
+};
+
+const fmtClock = (seconds) =>
+  new Date(seconds * 1000).toLocaleTimeString("zh-CN", { hour12: false });
+
+const fmtDate = (iso) => {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleDateString("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" });
+};
+
+async function postJson(url, body) {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body || {}),
+    cache: "no-store",
+  });
+  let data = {};
+  try {
+    data = await response.json();
+  } catch {
+    data = { ok: false, message: `HTTP ${response.status}` };
+  }
+  if (!response.ok && !data.message) data.message = `HTTP ${response.status}`;
+  return data;
+}
+
+function toast(message, tone = "ok", sticky = false) {
+  const item = document.createElement("div");
+  item.className = `toast toast--${tone}`;
+  item.textContent = message;
+  els.toasts.append(item);
+  if (!sticky) {
+    setTimeout(() => {
+      item.classList.add("is-gone");
+      setTimeout(() => item.remove(), 300);
+    }, 4800);
+  }
+  return item;
+}
+
+function svgIcon(key) {
+  const icons = {
+    ollama:
+      '<path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/>',
+    comfyui:
+      '<rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="9" cy="9.5" r="1.6"/><path d="m4.5 17 4.3-4.2 3 2.8 3.3-3.4 4.4 4.6"/>',
+    workbench:
+      '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="m7.5 10 2.4 2.4-2.4 2.4M12.5 15h4"/>',
+    astrbot:
+      '<path d="M20 12.2c0 3.7-3.6 6.7-8 6.7-1 0-2-.15-2.9-.42L4.5 20l1.2-3.2C4.4 15.4 4 13.8 4 12.2 4 8.5 7.6 5.5 12 5.5s8 3 8 6.7Z"/><circle cx="9" cy="12.2" r=".9" fill="currentColor" stroke="none"/><circle cx="12" cy="12.2" r=".9" fill="currentColor" stroke="none"/><circle cx="15" cy="12.2" r=".9" fill="currentColor" stroke="none"/>',
+    vcclient:
+      '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/>',
+  };
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${
+      icons[key] || '<circle cx="12" cy="12" r="7"/>'
+    }</svg>`;
+}
+
+/* ------------------------------------------------------------ 服务卡片 */
+function ensureCard(service) {
+  const cached = cardMap.get(service.key);
+  if (cached) return cached;
+
+  const card = document.createElement("article");
+  card.className = "card";
+  card.dataset.key = service.key;
+  card.tabIndex = 0;
+  card.setAttribute("role", "button");
+  card.innerHTML = `
+    <div class="card__top">
+      <span class="card__icon"></span>
+      <span class="card__ident">
+        <span class="card__name"></span>
+        <span class="card__sub"><span class="card__role"></span></span>
+      </span>
+      <span class="card__tools">
+        <button class="card__link" type="button" title="打开界面" aria-label="打开界面" hidden>
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>
+          </svg>
+        </button>
+        <span class="card__state"><i class="dot"></i><span class="card__state-text"></span></span>
+      </span>
+    </div>
+    <p class="card__detail"></p>
+    <div class="card__foot">
+      <span class="card__usage">显存 — · 内存 —</span>
+      <button class="card__unload" type="button" title="卸载这个服务占用的显存">卸载</button>
+    </div>`;
+
+  card.querySelector(".card__icon").innerHTML = svgIcon(service.key);
+  card.querySelector(".card__name").textContent = service.name;
+  card.querySelector(".card__role").textContent = service.role || "";
+
+  card.addEventListener("click", () => openLoadDialog(card.dataset.key));
+  card.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      openLoadDialog(card.dataset.key);
+    }
+  });
+
+  card.querySelector(".card__unload").addEventListener("click", (event) => {
+    event.stopPropagation();
+    unloadOne(card.dataset.key);
+  });
+
+  card.querySelector(".card__link").addEventListener("click", (event) => {
+    event.stopPropagation();
+    const current = serviceMap.get(card.dataset.key);
+    if (!current) return;
+    if (current.web_ui === false) openOllamaDialog();
+    else window.open(current.ui, "_blank", "noopener");
+  });
+
+  cardMap.set(service.key, card);
+  els.cards.append(card);
+  return card;
+}
+
+function updateCard(card, service) {
+  const hasWeb = service.web_ui !== false;
+  const usage = service.usage || {};
+  card.dataset.status = service.status;
+  card.dataset.busy = card.dataset.key === pendingTarget?.key ? "1" : "0";
+  card.style.setProperty("--accent", service.accent || "#2dd4bf");
+  card.setAttribute("aria-label", `加载 ${service.name}`);
+
+  const stateText = card.dataset.busy === "1"
+    ? "加载中"
+    : STATUS_TEXT[service.status] || service.status;
+  card.querySelector(".card__state-text").textContent = stateText;
+  card.querySelector(".card__detail").textContent = service.detail || "";
+  card.querySelector(".card__link").hidden = !hasWeb && service.key !== "ollama";
+  card.querySelector(".card__usage").textContent =
+    `显存 ${fmtShort(usage.vram_bytes)} · 内存 ${fmtShort(usage.ram_bytes)}`;
+
+  const unload = card.querySelector(".card__unload");
+  unload.disabled = actionBusy;
+  unload.dataset.empty = usage.vram_bytes ? "0" : "1";
+
+  const latency = service.latency_ms == null ? "" : ` · ${service.latency_ms}ms`;
+  card.title = [
+    `:${service.port}${latency}`,
+    service.note,
+    (usage.models || []).map((m) => `${m.name} ${(m.size_vram / 1024 ** 3).toFixed(1)}G`).join(" / "),
+  ].filter(Boolean).join(" · ");
+}
+
+/* ------------------------------------------------------------ 互斥弹窗 */
+function openLoadDialog(key) {
+  if (actionBusy) return;
+  const target = serviceMap.get(key);
+  if (!target) return;
+  pendingTarget = target;
+
+  els.pickTitle.textContent = "先卸载哪些服务？";
+  els.pickNote.textContent =
+    `确定后先卸载勾选的服务，再加载「${target.name}」。没勾就只加载。`;
+  els.pickList.innerHTML = "";
+
+  for (const service of serviceMap.values()) {
+    const item = document.createElement("label");
+    item.className = "pick__item";
+    item.dataset.key = service.key;
+
+    const icon = document.createElement("span");
+    icon.className = "pick__icon";
+    icon.innerHTML = svgIcon(service.key);
+
+    const name = document.createElement("span");
+    name.className = "pick__name";
+    name.textContent = service.name;
+
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.className = "pick__box";
+    box.dataset.key = service.key;
+    box.checked = (service.usage?.vram_bytes || 0) > 0;
+
+    item.append(icon, name, box);
+    els.pickList.append(item);
+  }
+
+  els.dialog.close?.();
+  if (!els.loadDialog.open) els.loadDialog.showModal();
+}
+
+async function confirmLoad() {
+  if (actionBusy || !pendingTarget) return;
+  const target = pendingTarget;
+  const keys = [...els.pickList.querySelectorAll("input:checked")].map((box) => box.dataset.key);
+  els.loadDialog.close();
+
+  // 立刻把右侧面板展开，别让用户盯着一个 toast 等半分钟
+  if (target.web_ui !== false) openStage(target.key);
+
+  actionBusy = true;
+  const pending = toast(`正在加载「${target.name}」…`, "info", true);
+  try {
+    if (keys.length) {
+      const unload = await postJson("/api/unload", { keys });
+      for (const result of unload.results || []) {
+        toast(result.message, result.ok ? "ok" : "error");
+      }
+    }
+    const load = await postJson(`/api/service/${encodeURIComponent(target.key)}/load`);
+    toast(load.message, load.ok ? "ok" : "error");
+    if (load.ok && target.web_ui === false) openOllamaDialog();
+  } catch (error) {
+    toast(`操作失败：${error.message}`, "error");
+  } finally {
+    pending.remove();
+    actionBusy = false;
+    pendingTarget = null;
+    refresh();
+  }
+}
+
+async function unloadOne(key) {
+  if (actionBusy) return;
+  const service = serviceMap.get(key);
+  if (!service) return;
+  actionBusy = true;
+  const pending = toast(`正在卸载「${service.name}」…`, "info", true);
+  try {
+    const result = await postJson(`/api/service/${encodeURIComponent(key)}/unload`);
+    toast(result.message, result.ok ? "ok" : "error");
+  } catch (error) {
+    toast(`卸载失败：${error.message}`, "error");
+  } finally {
+    pending.remove();
+    actionBusy = false;
+    refresh();
+  }
+}
+
+/* ------------------------------------------------------------ 右侧内嵌面板 */
+function clampDashWidth(width) {
+  const max = Math.max(0, window.innerWidth - STAGE_MIN - 10);
+  return Math.max(0, Math.min(width, max));
+}
+
+function setDashWidth(width, animate = true) {
+  const clamped = clampDashWidth(width);
+  if (!animate) els.app.dataset.noAnim = "1";
+  els.dash.style.width = clamped + "px";
+  if (!animate) {
+    // 强制回流后再恢复，避免拖动时被 transition 拖慢
+    void els.dash.offsetWidth;
+    delete els.app.dataset.noAnim;
+  }
+  updateMode(clamped);
+  return clamped;
+}
+
+function updateMode(dashWidth) {
+  const mode = dashWidth >= 720 ? "full" : dashWidth >= 200 ? "compact" : "mini";
+  els.app.dataset.mode = mode;
+  els.rings.hidden = !(stageKey && mode === "mini");
+}
+
+function stageDefaultWidth() {
+  return Math.round(Math.min(window.innerWidth * 0.48, 900));
+}
+
+function loadFrame(service, online) {
+  if (online) {
+    if (els.stageFrame.dataset.url !== service.ui) {
+      els.stageFrame.src = service.ui;
+      els.stageFrame.dataset.url = service.ui;
+    }
+    els.stagePlaceholder.hidden = true;
+  } else {
+    els.stageFrame.src = "about:blank";
+    els.stageFrame.dataset.url = "";
+    els.stagePlaceholder.hidden = false;
+    els.phTitle.textContent = `正在启动 ${service.name}…`;
+  }
+}
+
+function openStage(key) {
+  const service = serviceMap.get(key);
+  if (!service || service.web_ui === false) return;
+  stageKey = key;
+  els.stage.hidden = false;
+  els.splitter.hidden = false;
+  els.app.dataset.stage = "open";
+  els.stageIcon.innerHTML = svgIcon(key);
+  els.stageTitle.textContent = service.name;
+  els.stageSub.textContent = service.ui.replace(/^https?:\/\//, "");
+  els.rings.hidden = els.app.dataset.mode !== "mini";
+
+  const saved = Number(localStorage.getItem("console-stage-width"));
+  const forced = new URLSearchParams(location.search).get("dash");
+  const width = forced !== null ? Number(forced) : saved > 0 ? saved : stageDefaultWidth();
+  setDashWidth(width);
+
+  const online = service.status === "online";
+  els.stageState.textContent = online ? "在线" : "启动中";
+  els.stageState.dataset.tone = online ? "ok" : "warn";
+  loadFrame(service, online);
+}
+
+function closeStage() {
+  stageKey = null;
+  els.stage.hidden = true;
+  els.splitter.hidden = true;
+  els.app.dataset.stage = "closed";
+  els.stageFrame.src = "about:blank";
+  els.stageFrame.dataset.url = "";
+  els.dash.style.width = "100%";
+  els.app.dataset.mode = "full";
+  els.rings.hidden = true;
+}
+
+function reloadStage() {
+  const service = serviceMap.get(stageKey);
+  if (!service) return;
+  els.stageFrame.src = "about:blank";
+  els.stageFrame.dataset.url = "";
+  setTimeout(() => loadFrame(service, service.status === "online"), 80);
+}
+
+/* 拖动边界 */
+els.splitter.addEventListener("pointerdown", (event) => {
+  if (els.stage.hidden) return;
+  dragState = {
+    startX: event.clientX,
+    startWidth: els.dash.getBoundingClientRect().width,
+  };
+  els.app.dataset.dragging = "1";
+  els.splitter.classList.add("is-active");
+  els.splitter.setPointerCapture(event.pointerId);
+  event.preventDefault();
+});
+
+els.splitter.addEventListener("pointermove", (event) => {
+  if (!dragState) return;
+  setDashWidth(dragState.startWidth + (event.clientX - dragState.startX));
+});
+
+function endDrag() {
+  if (!dragState) return;
+  dragState = null;
+  els.app.dataset.dragging = "0";
+  els.splitter.classList.remove("is-active");
+  const width = els.dash.getBoundingClientRect().width;
+  if (width < 200) {
+    setDashWidth(0);                       // 拖到底：全给服务界面
+    localStorage.setItem("console-stage-width", "0");
+  } else if (window.innerWidth - width < 220) {
+    closeStage();                          // 拖过头：收回服务界面
+  } else {
+    localStorage.setItem("console-stage-width", String(Math.round(width)));
+  }
+}
+
+els.splitter.addEventListener("pointerup", endDrag);
+els.splitter.addEventListener("pointercancel", endDrag);
+
+els.splitter.addEventListener("keydown", (event) => {
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+  event.preventDefault();
+  const delta = event.key === "ArrowLeft" ? -40 : 40;
+  setDashWidth(els.dash.getBoundingClientRect().width + delta);
+  localStorage.setItem("console-stage-width", String(Math.round(els.dash.getBoundingClientRect().width)));
+});
+
+window.addEventListener("resize", () => {
+  if (!stageKey) return;
+  setDashWidth(els.dash.getBoundingClientRect().width);
+});
+
+els.stageClose.addEventListener("click", closeStage);
+els.stageReload.addEventListener("click", reloadStage);
+els.stageExternal.addEventListener("click", () => {
+  const service = serviceMap.get(stageKey);
+  if (service) window.open(service.ui, "_blank", "noopener");
+});
+function mountMeter(key) {
+  const panel = document.getElementById(`${key}-panel`);
+  if (!panel || panel.dataset.mounted === "1") return;
+  panel.dataset.mounted = "1";
+  panel.innerHTML = `
+    <div class="meter__head">
+      <div>
+        <p class="meter__adapter" id="${key}-adapter">正在读取…</p>
+        <p class="meter__numbers">
+          <strong id="${key}-used">—</strong><span class="meter__total" id="${key}-total">/ —</span>
+        </p>
+      </div>
+      <div class="meter__badge" id="${key}-percent">—</div>
+    </div>
+    <div class="bar" id="${key}-track" role="progressbar" aria-label="占用" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+      <div class="bar__fill" id="${key}-bar"></div>
+    </div>
+    <div class="meter__foot">
+      <span id="${key}-free">空闲 —</span>
+      <span class="meter__hint" id="${key}-hint"></span>
+    </div>
+    <div class="procs" id="${key}-procs" aria-label="占用进程"></div>`;
+}
+
+function procRow(proc, peak) {
+  const row = document.createElement("div");
+  row.className = "proc";
+
+  const app = document.createElement("span");
+  app.className = "proc__app";
+  const icon = document.createElement("img");
+  icon.className = "proc__icon";
+  icon.alt = "";
+  icon.decoding = "async";
+  icon.loading = "lazy";
+  icon.src = proc.icon || "";
+  icon.addEventListener("error", () => { icon.style.visibility = "hidden"; });
+  const name = document.createElement("span");
+  name.className = "proc__name";
+  name.textContent = proc.name;
+  name.title = `pid ${proc.pid}${proc.exe ? "\n" + proc.exe : ""}`;
+  app.append(icon, name);
+
+  if (proc.instances > 1) {
+    const count = document.createElement("span");
+    count.className = "proc__instances";
+    count.textContent = `×${proc.instances}`;
+    count.title = `${proc.instances} 个进程的合计`;
+    app.append(count);
+  }
+
+  if (proc.ai_related) {
+    const tag = document.createElement("span");
+    tag.className = "proc__tag";
+    tag.textContent = "AI";
+    tag.title = "进程路径在 D:\\AI 下";
+    app.append(tag);
+  }
+
+  const bar = document.createElement("span");
+  bar.className = "proc__bar";
+  const fill = document.createElement("i");
+  fill.style.width = Math.max(3, Math.round((proc.used_bytes / peak) * 100)) + "%";
+  bar.append(fill);
+
+  const size = document.createElement("span");
+  size.className = "proc__size";
+  size.textContent = fmtMaybeGB(proc.used_bytes);
+
+  row.append(app, bar, size);
+  return row;
+}
+
+function fmtMaybeGB(bytes) {
+  if (!bytes) return "—";
+  const gb = bytes / 1024 ** 3;
+  return gb >= 1 ? gb.toFixed(1) + " GB" : Math.round(bytes / 1024 ** 2) + " MB";
+}
+
+function renderProcs(key, processes) {
+  const host = document.getElementById(`${key}-procs`);
+  host.innerHTML = "";
+  const rows = (processes || []).filter((p) => p.used_bytes > 0);
+  if (!rows.length) {
+    host.innerHTML = '<p class="procs__empty">没有进程在占用</p>';
+    return;
+  }
+  const peak = Math.max(...rows.map((p) => p.used_bytes), 1);
+  for (const proc of rows) host.append(procRow(proc, peak));
+}
+
+function renderMeter(key, data, options) {
+  mountMeter(key);
+  const { warn, danger, label, hints } = options;
+  const set = (suffix, value) => {
+    const el = document.getElementById(`${key}-${suffix}`);
+    if (el) el.textContent = value;
+  };
+
+  if (!data || !data.total_bytes) {
+    set("adapter", label + " · 读数不可用");
+    set("used", "—");
+    set("total", "/ —");
+    set("percent", "—");
+    set("free", "空闲 —");
+    set("hint", "");
+    document.getElementById(`${key}-percent`).removeAttribute("data-tone");
+    document.getElementById(`${key}-track`).removeAttribute("data-tone");
+    document.getElementById(`${key}-bar`).style.width = "0%";
+    document.getElementById(`${key}-procs`).innerHTML =
+      '<p class="procs__empty">读数不可用</p>';
+    return;
+  }
+
+  const used = data.used_bytes ?? 0;
+  const total = data.total_bytes;
+  const free = data.free_bytes ?? total - used;
+  const ratio = total ? used / total : 0;
+  const pct = Math.round(ratio * 100);
+  const tone = ratio >= danger ? "danger" : ratio >= warn ? "warn" : "ok";
+
+  set("adapter", label);
+  set("used", fmtGB(used));
+  set("total", `/ ${fmtGB(total)}`);
+  set("percent", pct + "%");
+  set("free", `空闲 ${fmtGB(free)}`);
+  set("hint", hints[tone]);
+
+  document.getElementById(`${key}-percent`).dataset.tone = tone;
+  const track = document.getElementById(`${key}-track`);
+  track.dataset.tone = tone;
+  track.setAttribute("aria-valuenow", String(pct));
+  document.getElementById(`${key}-bar`).style.width = Math.min(pct, 100) + "%";
+
+  renderProcs(key, data.processes);
+}
+
+/* ------------------------------------------------------------ Ollama 详情弹层 */
+function renderModels(models) {
+  els.dlgBody.innerHTML = "";
+  if (!models.length) {
+    els.dlgBody.innerHTML = '<p class="procs__empty">还没装模型</p>';
+    return;
+  }
+  const table = document.createElement("table");
+  table.className = "models";
+  table.innerHTML = "<thead><tr><th>模型</th><th>参数</th><th>大小</th><th>安装日期</th></tr></thead>";
+  const body = document.createElement("tbody");
+  for (const model of models) {
+    const tr = document.createElement("tr");
+    const cells = [
+      model.name || "?",
+      model.parameter_size || model.family || "—",
+      fmtMaybeGB(model.size),
+      fmtDate(model.modified_at),
+    ];
+    for (const value of cells) {
+      const td = document.createElement("td");
+      td.textContent = value;
+      tr.append(td);
+    }
+    body.append(tr);
+  }
+  table.append(body);
+  els.dlgBody.append(table);
+
+  const foot = document.createElement("p");
+  foot.className = "dialog__foot";
+  foot.innerHTML = '调用入口：<code>http://127.0.0.1:11434/api/tags</code> · <code>/api/ps</code>';
+  els.dlgBody.append(foot);
+}
+
+async function openOllamaDialog() {
+  els.dlgTitle.textContent = "Ollama · 模型清单";
+  els.dlgNote.textContent =
+    "Ollama 是纯 API 服务，没有网页界面 —— 直接打开 11434 只会看到一行 “Ollama is running”。这里列出它实际装了哪些模型。";
+  els.dlgBody.innerHTML = '<p class="dialog__loading">读取中…</p>';
+  if (!els.dialog.open) els.dialog.showModal();
+  try {
+    const response = await fetch("/api/ollama/models", { cache: "no-store" });
+    const data = await response.json();
+    if (!data.ok) throw new Error(data.error || "读取失败");
+    renderModels(data.models || []);
+  } catch (error) {
+    els.dlgBody.innerHTML = "";
+    const p = document.createElement("p");
+    p.className = "dialog__error";
+    p.textContent = error.message;
+    els.dlgBody.append(p);
+  }
+}
+
+/* ------------------------------------------------------------ 圆环 */
+function updateRing(kind, ratio, warn, danger) {
+  const ring = document.querySelector(`.ring[data-ring="${kind}"]`);
+  if (!ring) return;
+  const value = Math.max(0, Math.min(1, ratio || 0));
+  const circumference = 2 * Math.PI * 18;
+  ring.querySelector(".ring__bar").style.strokeDashoffset =
+    String(circumference * (1 - value));
+  ring.querySelector(".ring__pct").textContent = Math.round(value * 100) + "%";
+  ring.dataset.tone = value >= danger ? "danger" : value >= warn ? "warn" : "ok";
+}
+
+/* ------------------------------------------------------------ 渲染整页 */
+function render(data) {
+  const { summary, services, vram, memory, host, version, ts, limits } = data;
+
+  for (const service of services) {
+    serviceMap.set(service.key, service);
+    updateCard(ensureCard(service), service);
+  }
+
+  const total = summary.total || services.length;
+  els.pill.textContent = `${summary.online}/${total} 在线`;
+  els.pill.dataset.tone =
+    summary.online === total ? "ok" : summary.online > 0 ? "warn" : "down";
+
+  els.metaHost.textContent = `${host.name} · ${host.platform}`;
+  els.metaUpdated.textContent = `更新于 ${fmtClock(ts)}`;
+  els.metaVersion.textContent = `console v${version} · python ${host.python}`;
+  els.footMeta.textContent = `${summary.online} 在线 · ${summary.degraded} 半通 · ${summary.offline} 离线 · 每 ${REFRESH_MS / 1000}s 自动探测`;
+
+  renderMeter("vram", vram, {
+    warn: limits?.vram_warn ?? 0.7,
+    danger: limits?.vram_danger ?? 0.88,
+    label: vram?.adapter || "显卡",
+    hints: METER_HINTS.vram,
+  });
+  renderMeter("ram", memory, {
+    warn: limits?.mem_warn ?? 0.75,
+    danger: limits?.mem_danger ?? 0.9,
+    label: "物理内存",
+    hints: METER_HINTS.ram,
+  });
+
+  updateRing("vram", vram?.percent, limits?.vram_warn ?? 0.7, limits?.vram_danger ?? 0.88);
+  updateRing("ram", memory?.percent, limits?.mem_warn ?? 0.75, limits?.mem_danger ?? 0.9);
+
+  if (stageKey) {
+    const current = serviceMap.get(stageKey);
+    if (current) {
+      const online = current.status === "online";
+      els.stageState.textContent = online ? "在线" : STATUS_TEXT[current.status] || current.status;
+      els.stageState.dataset.tone = online ? "ok" : current.status === "offline" ? "down" : "warn";
+      if (online) loadFrame(current, true);
+    }
+  }
+
+  els.banner.hidden = true;
+
+  const params = new URLSearchParams(location.search);
+  if (!deepLinkOpened && params.get("open") === "stage") {
+    deepLinkOpened = true;
+    const key = params.get("key") || "comfyui";
+    if (serviceMap.has(key)) setTimeout(() => openStage(key), 300);
+  }
+
+  // 深链：?open=load&key=ollama 直接弹加载窗口（验收截图用）
+  if (!deepLinkOpened && params.get("open") === "load") {
+    deepLinkOpened = true;
+    const key = params.get("key") || "ollama";
+    if (serviceMap.has(key)) setTimeout(() => openLoadDialog(key), 300);
+  }
+}
+
+function showError(message) {
+  els.banner.hidden = false;
+  els.banner.textContent = message;
+  els.pill.textContent = "后端无响应";
+  els.pill.dataset.tone = "down";
+}
+
+/* ------------------------------------------------------------ 数据循环 */
+async function refresh() {
+  if (inFlight) return;
+  inFlight = true;
+  els.refresh.classList.add("is-busy");
+  try {
+    const response = await fetch("/api/status", { cache: "no-store" });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    render(await response.json());
+  } catch (error) {
+    showError(`读不到控制台后端（${error.message}）—— 服务在跑吗？ Ctrl+C 后重开 start-console.bat`);
+  } finally {
+    inFlight = false;
+    els.refresh.classList.remove("is-busy");
+  }
+}
+
+function startLoop() {
+  refresh();
+  setInterval(() => {
+    if (!document.hidden) refresh();
+  }, REFRESH_MS);
+}
+
+/* ------------------------------------------------------------ 主题 & 交互 */
+function initTheme() {
+  // 默认暗色（清单：暗色为主，一档亮色备用）；?theme=light|dark 可强制（截图/演示用）
+  const forced = new URLSearchParams(location.search).get("theme");
+  const saved = localStorage.getItem("console-theme");
+  document.documentElement.dataset.theme = forced || saved || "dark";
+  els.theme.addEventListener("click", () => {
+    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    localStorage.setItem("console-theme", next);
+  });
+}
+
+els.refresh.addEventListener("click", refresh);
+els.pickConfirm.addEventListener("click", confirmLoad);
+els.pickCancel.addEventListener("click", () => els.loadDialog.close());
+document.addEventListener("keydown", (event) => {
+  if (event.key === "r" || event.key === "R") {
+    if (event.target instanceof HTMLInputElement) return;
+    refresh();
+  }
+});
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) refresh();
+});
+
+// 深链：?open=ollama 直接打开模型弹层
+if (new URLSearchParams(location.search).get("open") === "ollama") {
+  setTimeout(openOllamaDialog, 400);
+}
+
+initTheme();
+startLoop();
+
+
