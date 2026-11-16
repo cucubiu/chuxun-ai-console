@@ -1,3 +1,0 @@
-alive: True 0.1
-zimage: ('z_image_turbo_bf16.safetensors', 'qwen_3_4b.safetensors', 'ae.safetensors') 0.0
-ckpt: Juggernaut-XL_v9.safetensors 0.0
