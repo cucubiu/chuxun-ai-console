@@ -25,11 +25,7 @@ const els = {
   stageLoad: document.getElementById("stage-load"),
   ctxmenu: document.getElementById("ctxmenu"),
   stageTabs: document.getElementById("stage-tabs"),
-  stageHud: document.getElementById("stage-hud"),
-  hudVramBar: document.getElementById("hud-vram-bar"),
-  hudVramValue: document.getElementById("hud-vram-value"),
-  hudRamBar: document.getElementById("hud-ram-bar"),
-  hudRamValue: document.getElementById("hud-ram-value"),
+
   genPanel: document.getElementById("gen-panel"),
   genPrompt: document.getElementById("gen-prompt"),
   genSize: document.getElementById("gen-size"),
@@ -401,27 +397,8 @@ function updateMode(dashWidth) {
   const mode = dashWidth >= 720 ? "full" : dashWidth >= 200 ? "compact" : "mini";
   els.app.dataset.mode = mode;
   els.rings.hidden = !(stageKey && mode === "mini");
-  els.stageHud.hidden = !(stageKey && mode === "mini");
 }
 
-function updateHud(vram, memory, limits) {
-  const put = (bar, value, data, warn, danger) => {
-    if (!data || !data.total_bytes) {
-      bar.style.width = "0%";
-      bar.removeAttribute("data-tone");
-      value.textContent = "—";
-      return;
-    }
-    const ratio = (data.used_bytes || 0) / data.total_bytes;
-    bar.style.width = Math.min(100, Math.round(ratio * 100)) + "%";
-    bar.dataset.tone = ratio >= danger ? "danger" : ratio >= warn ? "warn" : "ok";
-    value.textContent = `${((data.used_bytes || 0) / 1024 ** 3).toFixed(1)} / ${(data.total_bytes / 1024 ** 3).toFixed(1)}G`;
-  };
-  put(els.hudVramBar, els.hudVramValue, vram,
-      limits?.vram_warn ?? 0.7, limits?.vram_danger ?? 0.88);
-  put(els.hudRamBar, els.hudRamValue, memory,
-      limits?.mem_warn ?? 0.75, limits?.mem_danger ?? 0.9);
-}
 
 function stageDefaultWidth() {
   return Math.round(Math.min(window.innerWidth * 0.48, 900));
@@ -1480,7 +1457,6 @@ function openStage(key, starting = false) {
   els.stage.hidden = false;
   els.splitter.hidden = false;
   els.app.dataset.stage = "open";
-  els.rings.hidden = els.app.dataset.mode !== "mini";
 
   const stored = localStorage.getItem("console-stage-width");
   const forced = new URLSearchParams(location.search).get("dash");
@@ -1489,6 +1465,7 @@ function openStage(key, starting = false) {
   setDashWidth(width);
 
   switchStage(key, starting);
+  updateMode(els.dash.getBoundingClientRect().width);
 }
 
 function closeStage() {
@@ -1506,7 +1483,6 @@ function closeStage() {
   els.dash.style.width = "100%";
   els.app.dataset.mode = "full";
   els.rings.hidden = true;
-  els.stageHud.hidden = true;
 }
 
 function toggleFocus() {
@@ -1991,7 +1967,6 @@ function render(data) {
     hints: METER_HINTS.ram,
   });
 
-  updateHud(vram, memory, limits);
 
   updateRing("vram", vram?.percent, limits?.vram_warn ?? 0.7, limits?.vram_danger ?? 0.88);
   updateRing("ram", memory?.percent, limits?.mem_warn ?? 0.75, limits?.mem_danger ?? 0.9);
@@ -2418,6 +2393,7 @@ initTheme();
 syncArtSize();
 syncArtScroll();
 startLoop();
+
 
 
 
