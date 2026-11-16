@@ -1357,7 +1357,7 @@ body { background: #f2f5f9; }
 .bubble {
   position: absolute;
   left: var(--x);
-  bottom: 10%;
+  top: var(--y, 84%);
   width: var(--s);
   height: var(--s);
   border-radius: 50%;
@@ -1609,8 +1609,6 @@ body[data-art="on"] .art-hint { opacity: 1; }
   backdrop-filter: blur(12px);
 }
 
-/* 暗色不要泡泡，只要光晕 */
-[data-theme="dark"] .bubble-layer { display: none; }
 
 /* 暗色悬停：厚描边 + 多层彩色辉光 */
 [data-theme="dark"] .hero::before,
@@ -1636,3 +1634,33 @@ body[data-art="on"] .art-hint { opacity: 1; }
   background: linear-gradient(100deg,
     transparent, rgba(255, 255, 255, 0.30) 48%, transparent);
 }
+
+/* 圆环悬浮卡：透明，只留圆环和文字 */
+.rings,
+[data-theme="light"] .rings,
+[data-theme="dark"] .rings {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  padding: 4px;
+}
+
+/* 暗色泡泡：实心彩色球 + 自身发光，从边缘冒出来 */
+[data-theme="dark"] .bubble {
+  background: var(--solid);
+  box-shadow:
+    0 0 10px 1px var(--glow),
+    0 0 24px 6px var(--glow-soft);
+  animation-name: blob-rise;
+}
+
+@keyframes blob-rise {
+  0%   { opacity: 0; transform: translate(0, 0) scale(0.25); }
+  18%  { opacity: 1; }
+  68%  { opacity: 0.92; }
+  100% { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(1.08); }
+}
+
+

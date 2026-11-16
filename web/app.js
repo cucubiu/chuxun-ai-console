@@ -783,17 +783,41 @@ function syncArtScroll() {
 function makeBubble(layer, delayOverride, freeze = false) {
   const bubble = document.createElement("i");
   bubble.className = "bubble";
+  const dark = document.documentElement.dataset.theme === "dark";
   const hue = Math.round(Math.random() * 360);
-  const size = 18 + Math.random() * 32;
-  const left = 6 + Math.random() * 88;
-  const drift = Math.random() * 90 - 45;
+  const size = dark ? 14 + Math.random() * 26 : 18 + Math.random() * 32;
+  const drift = Math.random() * 170 - 85;
   const duration = 1.5 + Math.random() * 1.7;
   const delay = delayOverride ?? Math.random() * 0.35;
-  const c1 = `hsl(${hue} 92% 72% / .62)`;
-  const c2 = `hsl(${(hue + 110) % 360} 92% 74% / .55)`;
-  const c3 = `hsl(${(hue + 210) % 360} 90% 76% / .62)`;
+
+  // 暗色从左右下三条边冒出来；浅色从底部往上飘
+  let left = 6 + Math.random() * 88;
+  let top = 80 + Math.random() * 12;
+  if (dark) {
+    const edge = Math.random();
+    if (edge < 0.45) {                 // 下边
+      left = 6 + Math.random() * 88;
+      top = 88 + Math.random() * 8;
+    } else if (edge < 0.72) {          // 左边
+      left = 1 + Math.random() * 6;
+      top = 12 + Math.random() * 76;
+    } else {                           // 右边
+      left = 92 + Math.random() * 6;
+      top = 12 + Math.random() * 76;
+    }
+  }
+
+  const c1 = `hsl(${hue} 95% 78%)`;
+  const c2 = `hsl(${(hue + 40) % 360} 92% 66%)`;
+  const c3 = `hsl(${(hue + 80) % 360} 90% 58%)`;
+  const solid = `radial-gradient(circle at 32% 30%, ${c1}, ${c2} 68%, ${c3})`;
+  const glow = `hsl(${hue} 95% 65% / .55)`;
+  const glowSoft = `hsl(${(hue + 60) % 360} 95% 68% / .28)`;
+
   bubble.style.cssText =
-    `--x:${left}%;--s:${size}px;--dx:${drift}px;--dur:${duration}s;--delay:${delay}s;` +
+    `--x:${left}%;--y:${top}%;--s:${size}px;--dx:${drift}px;` +
+    `--dy:${dark ? -(60 + Math.random() * 120) : -260}px;` +
+    `--dur:${duration}s;--delay:${delay}s;--solid:${solid};--glow:${glow};--glow-soft:${glowSoft};` +
     `--grad:radial-gradient(circle at 32% 28%, rgba(255,255,255,.98), rgba(255,255,255,.16) 44%, transparent 62%),` +
     `conic-gradient(from 200deg, ${c1}, ${c2}, ${c3}, ${c1})`;
   layer.append(bubble);
@@ -819,7 +843,6 @@ function attachBubbles(host) {
   let timer = null;
   host.addEventListener("pointerenter", () => {
     if (document.body.dataset.art === "on") return;
-    if (document.documentElement.dataset.theme === "dark") return;
     for (let i = 0; i < 10; i++) makeBubble(layer);
     timer = setInterval(() => {
       makeBubble(layer);
@@ -833,7 +856,6 @@ function attachBubbles(host) {
 }
 
 function spawnDebugBubbles() {
-  if (document.documentElement.dataset.theme === "dark") return;
   document.querySelectorAll(".hero, .card, .meter").forEach((host) => {
     const layer = host.querySelector(".bubble-layer");
     if (!layer) return;
@@ -1003,6 +1025,7 @@ initTheme();
 syncArtSize();
 syncArtScroll();
 startLoop();
+
 
 
 
