@@ -1624,10 +1624,10 @@ function openStage(key, starting = false) {
   const forced = new URLSearchParams(location.search).get("dash");
   const width = forced !== null ? Number(forced)
     : stored !== null ? Number(stored) : stageDefaultWidth();
-  setDashWidth(width);
+  const clamped = setDashWidth(width);
 
   switchStage(key, starting);
-  updateMode(els.dash.getBoundingClientRect().width);
+  updateMode(clamped);
 }
 
 function closeStage() {
@@ -2590,6 +2590,7 @@ initTheme();
 syncArtSize();
 syncArtScroll();
 startLoop();
+
 
 
 
