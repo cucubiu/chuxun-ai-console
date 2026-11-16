@@ -23,6 +23,7 @@ const els = {
   stageRail: document.getElementById("stage-rail"),
   stageFocus: document.getElementById("stage-focus"),
   stageLoad: document.getElementById("stage-load"),
+  ctxmenu: document.getElementById("ctxmenu"),
   stageIcon: document.getElementById("stage-icon"),
   stageTitle: document.getElementById("stage-title"),
   stageSub: document.getElementById("stage-sub"),
@@ -380,6 +381,10 @@ function ensureRail() {
     button.title = service.name;
     button.innerHTML = `${svgIcon(service.key)}<i class="rail__dot"></i>`;
     button.addEventListener("click", () => switchStage(service.key));
+    button.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      openContextMenu(service.key, event.clientX, event.clientY);
+    });
     els.stageRail.append(button);
   }
 }
@@ -427,6 +432,76 @@ function updateStageContent(service) {
     els.stageLoad.hidden = false;
     els.stageLoad.dataset.action = "load";
     els.stageLoad.textContent = "加载这个服务";
+  }
+}
+
+function hideContextMenu() {
+  els.ctxmenu.hidden = true;
+}
+
+function openContextMenu(key, x, y) {
+  const service = serviceMap.get(key);
+  if (!service) return;
+  els.ctxmenu.innerHTML = "";
+
+  const title = document.createElement("div");
+  title.className = "ctxmenu__title";
+  title.textContent = `${service.name} · ${STATUS_TEXT[service.status] || service.status}`;
+
+  const load = document.createElement("button");
+  load.type = "button";
+  load.className = "ctxmenu__item";
+  load.textContent = "一键加载";
+  load.addEventListener("click", () => railLoad(key));
+
+  const unload = document.createElement("button");
+  unload.type = "button";
+  unload.className = "ctxmenu__item";
+  unload.dataset.danger = "1";
+  unload.textContent = "卸载显存";
+  unload.addEventListener("click", () => railUnload(key));
+
+  els.ctxmenu.append(title, load, unload);
+  els.ctxmenu.hidden = false;
+
+  const rect = els.ctxmenu.getBoundingClientRect();
+  els.ctxmenu.style.left = Math.max(8, Math.min(x, window.innerWidth - rect.width - 8)) + "px";
+  els.ctxmenu.style.top = Math.max(8, Math.min(y, window.innerHeight - rect.height - 8)) + "px";
+}
+
+async function railLoad(key) {
+  hideContextMenu();
+  const service = serviceMap.get(key);
+  if (!service) return;
+  stageStartingKey = key;
+  switchStage(key, true);
+  const pending = toast(`正在加载「${service.name}」…`, "info", true);
+  try {
+    const result = await postJson(`/api/service/${encodeURIComponent(key)}/load`);
+    if (!result.ok && stageStartingKey === key) stageStartingKey = null;
+    toast(result.message, result.ok ? "ok" : "error");
+  } catch (error) {
+    if (stageStartingKey === key) stageStartingKey = null;
+    toast(`加载失败：${error.message}`, "error");
+  } finally {
+    pending.remove();
+    refresh();
+  }
+}
+
+async function railUnload(key) {
+  hideContextMenu();
+  const service = serviceMap.get(key);
+  if (!service) return;
+  const pending = toast(`正在卸载「${service.name}」…`, "info", true);
+  try {
+    const result = await postJson(`/api/service/${encodeURIComponent(key)}/unload`);
+    toast(result.message, result.ok ? "ok" : "error");
+  } catch (error) {
+    toast(`卸载失败：${error.message}`, "error");
+  } finally {
+    pending.remove();
+    refresh();
   }
 }
 
@@ -1120,11 +1195,22 @@ document.addEventListener("keydown", (event) => {
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) refresh();
 });
+document.addEventListener("click", (event) => {
+  if (els.ctxmenu.hidden) return;
+  if (!els.ctxmenu.contains(event.target)) hideContextMenu();
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") hideContextMenu();
+});
 
 // 深链：?open=ollama 直接打开模型弹层；?art=1 / ?bubbles=1 用于验收截图
 const params = new URLSearchParams(location.search);
 if (params.get("open") === "ollama") {
   setTimeout(openOllamaDialog, 400);
+}
+if (params.get("ctx")) {
+  setTimeout(() => openContextMenu(params.get("ctx"), 860, 150), 1100);
 }
 if (params.get("focus") === "1") {
   setTimeout(toggleFocus, 900);
@@ -1155,6 +1241,9 @@ initTheme();
 syncArtSize();
 syncArtScroll();
 startLoop();
+
+
+
 
 
 
