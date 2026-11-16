@@ -104,25 +104,30 @@
 
     <!-- 右侧：内嵌服务界面 -->
     <section class="stage" id="stage" hidden aria-label="服务界面">
-      <header class="stage__bar">
-        <span class="stage__icon" id="stage-icon"></span>
-        <span class="stage__titles">
-          <strong id="stage-title">—</strong>
-          <span class="stage__sub" id="stage-sub"></span>
-        </span>
-        <span class="stage__state" id="stage-state">启动中</span>
-        <div class="stage__actions">
-          <button class="btn btn--sm" id="stage-reload" type="button">刷新</button>
-          <button class="btn btn--sm" id="stage-external" type="button">外部打开 ↗</button>
-          <button class="btn btn--sm btn--icon" id="stage-close" type="button" aria-label="关闭服务界面">✕</button>
-        </div>
-      </header>
-      <div class="stage__body">
-        <iframe id="stage-frame" title="服务界面" src="about:blank" referrerpolicy="no-referrer"></iframe>
-        <div class="stage__placeholder" id="stage-placeholder">
-          <div class="stage__spinner" aria-hidden="true"></div>
-          <p class="stage__ph-title" id="stage-ph-title">正在启动…</p>
-          <p class="stage__ph-note" id="stage-ph-note">服务起来后这里会自动显示界面；若一直空白，点右上角「外部打开」</p>
+      <nav class="stage__rail" id="stage-rail" aria-label="服务切换"></nav>
+      <div class="stage__main">
+        <header class="stage__bar">
+          <span class="stage__icon" id="stage-icon"></span>
+          <span class="stage__titles">
+            <strong id="stage-title">—</strong>
+            <span class="stage__sub" id="stage-sub"></span>
+          </span>
+          <span class="stage__state" id="stage-state">启动中</span>
+          <div class="stage__actions">
+            <button class="btn btn--sm" id="stage-reload" type="button">刷新</button>
+            <button class="btn btn--sm" id="stage-focus" type="button" title="隐藏左侧控制台，只留服务界面">全屏</button>
+            <button class="btn btn--sm" id="stage-external" type="button">外部打开 ↗</button>
+            <button class="btn btn--sm btn--icon" id="stage-close" type="button" aria-label="关闭服务界面">✕</button>
+          </div>
+        </header>
+        <div class="stage__body">
+          <iframe id="stage-frame" title="服务界面" src="about:blank" referrerpolicy="no-referrer"></iframe>
+          <div class="stage__placeholder" id="stage-placeholder">
+            <div class="stage__spinner" aria-hidden="true"></div>
+            <p class="stage__ph-title" id="stage-ph-title">正在启动…</p>
+            <p class="stage__ph-note" id="stage-ph-note">服务起来后这里会自动显示界面；若一直空白，点右上角「外部打开」</p>
+            <button class="btn" id="stage-load" type="button" hidden>加载这个服务</button>
+          </div>
         </div>
       </div>
     </section>

@@ -20,6 +20,9 @@ const els = {
   dash: document.getElementById("dash"),
   splitter: document.getElementById("splitter"),
   stage: document.getElementById("stage"),
+  stageRail: document.getElementById("stage-rail"),
+  stageFocus: document.getElementById("stage-focus"),
+  stageLoad: document.getElementById("stage-load"),
   stageIcon: document.getElementById("stage-icon"),
   stageTitle: document.getElementById("stage-title"),
   stageSub: document.getElementById("stage-sub"),
@@ -277,7 +280,7 @@ async function confirmLoad() {
   els.loadDialog.close();
 
   // 立刻把右侧面板展开，别让用户盯着一个 toast 等半分钟
-  if (target.web_ui !== false) openStage(target.key);
+  if (target.web_ui !== false) openStage(target.key, true);
 
   actionBusy = true;
   const pending = toast(`正在加载「${target.name}」…`, "info", true);
@@ -348,6 +351,9 @@ function stageDefaultWidth() {
   return Math.round(Math.min(window.innerWidth * 0.48, 900));
 }
 
+let stageStartingKey = null;
+let prevDashWidth = null;
+
 function loadFrame(service, online) {
   if (online) {
     if (els.stageFrame.dataset.url !== service.ui) {
@@ -363,27 +369,106 @@ function loadFrame(service, online) {
   }
 }
 
-function openStage(key) {
+function ensureRail() {
+  if (els.stageRail.dataset.built === "1") return;
+  els.stageRail.dataset.built = "1";
+  for (const service of serviceMap.values()) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "rail__btn";
+    button.dataset.key = service.key;
+    button.title = service.name;
+    button.innerHTML = `${svgIcon(service.key)}<i class="rail__dot"></i>`;
+    button.addEventListener("click", () => switchStage(service.key));
+    els.stageRail.append(button);
+  }
+}
+
+function updateRail() {
+  ensureRail();
+  for (const button of els.stageRail.children) {
+    const service = serviceMap.get(button.dataset.key);
+    if (!service) continue;
+    button.classList.toggle("is-active", button.dataset.key === stageKey);
+    const dot = button.querySelector(".rail__dot");
+    dot.className = "rail__dot " + (service.status === "online" ? "ok"
+      : service.status === "degraded" ? "warn" : "down");
+    button.title = `${service.name} · ${STATUS_TEXT[service.status] || service.status}`;
+  }
+}
+
+function updateStageContent(service) {
+  const online = service.status === "online";
+  els.stageState.textContent = online ? "在线" : STATUS_TEXT[service.status] || service.status;
+  els.stageState.dataset.tone = online ? "ok" : service.status === "offline" ? "down" : "warn";
+
+  if (service.web_ui === false) {
+    els.stageFrame.src = "about:blank";
+    els.stageFrame.dataset.url = "";
+    els.stagePlaceholder.hidden = false;
+    els.phTitle.textContent = "Ollama 没有网页界面";
+    els.phNote.textContent = "它是纯 API 服务，根路径只有一行 “Ollama is running”。可以在这里查看模型清单。";
+    els.stageLoad.hidden = false;
+    els.stageLoad.dataset.action = "models";
+    els.stageLoad.textContent = "查看模型清单";
+    return;
+  }
+
+  if (online) {
+    stageStartingKey = null;
+    loadFrame(service, true);
+    els.stageLoad.hidden = true;
+  } else {
+    els.stageFrame.src = "about:blank";
+    els.stageFrame.dataset.url = "";
+    els.stagePlaceholder.hidden = false;
+    els.phTitle.textContent = `${service.name} 没有在运行`;
+    els.phNote.textContent = "点下面的按钮把它拉起来，端口起来后这里会自动显示界面。";
+    els.stageLoad.hidden = false;
+    els.stageLoad.dataset.action = "load";
+    els.stageLoad.textContent = "加载这个服务";
+  }
+}
+
+function switchStage(key, starting = false) {
   const service = serviceMap.get(key);
-  if (!service || service.web_ui === false) return;
+  if (!service) return;
   stageKey = key;
-  els.stage.hidden = false;
-  els.splitter.hidden = false;
-  els.app.dataset.stage = "open";
   els.stageIcon.innerHTML = svgIcon(key);
   els.stageTitle.textContent = service.name;
   els.stageSub.textContent = service.ui.replace(/^https?:\/\//, "");
+
+  if (starting) {
+    els.stageState.textContent = "启动中";
+    els.stageState.dataset.tone = "warn";
+    els.stageFrame.src = "about:blank";
+    els.stageFrame.dataset.url = "";
+    els.stagePlaceholder.hidden = false;
+    els.phTitle.textContent = `正在启动 ${service.name}…`;
+    els.phNote.textContent = "起来后这里会自动显示界面；若一直空白，点右上角「外部打开」。";
+    els.stageLoad.hidden = true;
+  } else {
+    updateStageContent(service);
+  }
+
+  updateRail();
+}
+
+function openStage(key, starting = false) {
+  const service = serviceMap.get(key);
+  if (!service) return;
+  els.stage.hidden = false;
+  els.splitter.hidden = false;
+  els.app.dataset.stage = "open";
   els.rings.hidden = els.app.dataset.mode !== "mini";
 
-  const saved = Number(localStorage.getItem("console-stage-width"));
+  const stored = localStorage.getItem("console-stage-width");
   const forced = new URLSearchParams(location.search).get("dash");
-  const width = forced !== null ? Number(forced) : saved > 0 ? saved : stageDefaultWidth();
+  const width = forced !== null ? Number(forced)
+    : stored !== null ? Number(stored) : stageDefaultWidth();
   setDashWidth(width);
 
-  const online = service.status === "online";
-  els.stageState.textContent = online ? "在线" : "启动中";
-  els.stageState.dataset.tone = online ? "ok" : "warn";
-  loadFrame(service, online);
+  switchStage(key, starting);
 }
 
 function closeStage() {
@@ -396,6 +481,48 @@ function closeStage() {
   els.dash.style.width = "100%";
   els.app.dataset.mode = "full";
   els.rings.hidden = true;
+}
+
+function toggleFocus() {
+  const width = els.dash.getBoundingClientRect().width;
+  if (width > 1) {
+    prevDashWidth = width;
+    setDashWidth(0);
+    localStorage.setItem("console-stage-width", "0");
+    els.stageFocus.textContent = "退出全屏";
+  } else {
+    const restore = prevDashWidth || stageDefaultWidth();
+    setDashWidth(restore);
+    localStorage.setItem("console-stage-width", String(Math.round(restore)));
+    els.stageFocus.textContent = "全屏";
+  }
+}
+
+async function loadStagedService() {
+  const action = els.stageLoad.dataset.action;
+  if (action === "models") { openOllamaDialog(); return; }
+  const key = stageKey;
+  const service = serviceMap.get(key);
+  if (!service) return;
+
+  stageStartingKey = key;
+  els.stageLoad.disabled = true;
+  els.stageLoad.textContent = "启动中…";
+  els.phTitle.textContent = `正在启动 ${service.name}…`;
+  els.phNote.textContent = "起来后这里会自动显示界面；若一直空白，点右上角「外部打开」。";
+
+  const pending = toast(`正在加载「${service.name}」…`, "info", true);
+  try {
+    const result = await postJson(`/api/service/${encodeURIComponent(key)}/load`);
+    toast(result.message, result.ok ? "ok" : "error");
+  } catch (error) {
+    toast(`加载失败：${error.message}`, "error");
+  } finally {
+    pending.remove();
+    els.stageLoad.disabled = false;
+    els.stageLoad.textContent = "加载这个服务";
+    refresh();
+  }
 }
 
 function reloadStage() {
@@ -457,6 +584,8 @@ window.addEventListener("resize", () => {
 });
 
 els.stageClose.addEventListener("click", closeStage);
+els.stageFocus.addEventListener("click", toggleFocus);
+els.stageLoad.addEventListener("click", loadStagedService);
 els.stageReload.addEventListener("click", reloadStage);
 els.stageExternal.addEventListener("click", () => {
   const service = serviceMap.get(stageKey);
@@ -704,12 +833,10 @@ function render(data) {
 
   if (stageKey) {
     const current = serviceMap.get(stageKey);
-    if (current) {
-      const online = current.status === "online";
-      els.stageState.textContent = online ? "在线" : STATUS_TEXT[current.status] || current.status;
-      els.stageState.dataset.tone = online ? "ok" : current.status === "offline" ? "down" : "warn";
-      if (online) loadFrame(current, true);
-    }
+    const starting = stageStartingKey === stageKey
+      || (actionBusy && pendingTarget && pendingTarget.key === stageKey);
+    if (current && !starting) updateStageContent(current);
+    updateRail();
   }
 
   els.banner.hidden = true;
@@ -999,6 +1126,9 @@ const params = new URLSearchParams(location.search);
 if (params.get("open") === "ollama") {
   setTimeout(openOllamaDialog, 400);
 }
+if (params.get("focus") === "1") {
+  setTimeout(toggleFocus, 900);
+}
 if (params.get("art") === "1") {
   setTimeout(() => toggleArtMode(true), 600);
 }
@@ -1025,6 +1155,9 @@ initTheme();
 syncArtSize();
 syncArtScroll();
 startLoop();
+
+
+
 
 
 
