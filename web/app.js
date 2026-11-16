@@ -53,6 +53,21 @@ const els = {
   genProgress: document.getElementById("gen-progress"),
   galleryDialog: document.getElementById("gallery-dialog"),
   galleryGrid: document.getElementById("gallery-grid"),
+  galleryView: document.getElementById("gallery-view"),
+  galleryMasonry: document.getElementById("gallery-masonry"),
+  lightboxDialog: document.getElementById("lightbox-dialog"),
+  lightboxImage: document.getElementById("lightbox-image"),
+  lightboxTitle: document.getElementById("lightbox-title"),
+  lightboxDelete: document.getElementById("lightbox-delete"),
+  chatPanel: document.getElementById("chat-panel"),
+  chatModel: document.getElementById("chat-model"),
+  chatModels: document.getElementById("chat-models"),
+  chatClear: document.getElementById("chat-clear"),
+  chatStatus: document.getElementById("chat-status"),
+  chatLog: document.getElementById("chat-log"),
+  chatForm: document.getElementById("chat-form"),
+  chatInput: document.getElementById("chat-input"),
+  chatSend: document.getElementById("chat-send"),
   stageIcon: document.getElementById("stage-icon"),
   stageTitle: document.getElementById("stage-title"),
   stageSub: document.getElementById("stage-sub"),
@@ -310,7 +325,7 @@ async function confirmLoad() {
   els.loadDialog.close();
 
   // 立刻把右侧面板展开，别让用户盯着一个 toast 等半分钟
-  if (target.web_ui !== false) openStage(target.key, true);
+  openStage(target.key, true);
 
   actionBusy = true;
   const pending = toast(`正在加载「${target.name}」…`, "info", true);
@@ -323,7 +338,6 @@ async function confirmLoad() {
     }
     const load = await postJson(`/api/service/${encodeURIComponent(target.key)}/load`);
     toast(load.message, load.ok ? "ok" : "error");
-    if (load.ok && target.web_ui === false) openOllamaDialog();
   } catch (error) {
     toast(`操作失败：${error.message}`, "error");
   } finally {
@@ -388,6 +402,10 @@ let genBusy = false;
 let currentImageName = null;
 let galleryDeleteMode = false;
 let confirmAction = null;
+let lightboxName = null;
+let chatMessages = [];
+let chatBusy = false;
+const CHAT_KEY = "console-chat-history";
 let prevDashWidth = null;
 
 function loadFrame(service, online) {
@@ -540,15 +558,119 @@ async function railUnload(key) {
   }
 }
 
+function saveChat() {
+  try {
+    localStorage.setItem(CHAT_KEY, JSON.stringify(chatMessages.slice(-40)));
+  } catch {
+    /* 存不下就算了 */
+  }
+}
+
+function loadChat() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(CHAT_KEY) || "[]");
+    chatMessages = Array.isArray(saved)
+      ? saved.filter((m) => m && (m.role === "user" || m.role === "assistant") && m.content)
+      : [];
+  } catch {
+    chatMessages = [];
+  }
+}
+
+function renderChat() {
+  els.chatLog.innerHTML = "";
+  if (!chatMessages.length) {
+    const empty = document.createElement("div");
+    empty.className = "chat__empty";
+    empty.textContent = "跟本地模型聊两句。\n第一次回复会加载 9B（约 30 秒），之后会快一些。";
+    els.chatLog.append(empty);
+    return;
+  }
+  for (const message of chatMessages) {
+    const bubble = document.createElement("div");
+    bubble.className = `chat__msg chat__msg--${message.role}`;
+    bubble.textContent = message.content;
+    els.chatLog.append(bubble);
+  }
+  els.chatLog.scrollTop = els.chatLog.scrollHeight;
+}
+
+async function ensureChatModels() {
+  if (els.chatModel.options.length) return;
+  try {
+    const response = await fetch("/api/ollama/models", { cache: "no-store" });
+    const data = await response.json();
+    const models = data.models || [];
+    for (const model of models) {
+      const option = document.createElement("option");
+      option.value = model.name;
+      option.textContent = `${model.name}  ${(model.size / 1024 ** 3).toFixed(1)}G`;
+      els.chatModel.append(option);
+    }
+    const preferred = models.find((m) => m.name === "qwen3.5:9b")
+      || models.find((m) => m.name.startsWith("qwen3.5:9b"))
+      || models[0];
+    if (preferred) els.chatModel.value = preferred.name;
+  } catch {
+    /* 模型列表拉不到时留空，发送会用默认模型 */
+  }
+}
+
+async function sendChat() {
+  if (chatBusy) return;
+  const text = els.chatInput.value.trim();
+  if (!text) return;
+
+  chatMessages.push({ role: "user", content: text });
+  els.chatInput.value = "";
+  saveChat();
+  renderChat();
+
+  chatBusy = true;
+  els.chatSend.disabled = true;
+  els.chatStatus.textContent = "思考中…";
+  const started = Date.now();
+  const tick = setInterval(() => {
+    els.chatStatus.textContent = `思考中… ${Math.round((Date.now() - started) / 1000)}s`;
+  }, 1000);
+
+  try {
+    const result = await postJson("/api/chat", {
+      model: els.chatModel.value || "qwen3.5:9b",
+      messages: chatMessages,
+    });
+    if (!result.ok) throw new Error(result.message || "模型没有回复");
+    chatMessages.push({ role: "assistant", content: result.reply });
+    saveChat();
+    renderChat();
+    els.chatStatus.textContent = `${result.elapsed}s · ${result.model}`;
+  } catch (error) {
+    els.chatStatus.textContent = "出错了";
+    toast(`聊天失败：${error.message}`, "error");
+  } finally {
+    clearInterval(tick);
+    chatBusy = false;
+    els.chatSend.disabled = false;
+  }
+}
+
 function applyStageView(view) {
   stageView = view;
   els.stage.dataset.view = view;
+  els.genPanel.hidden = view !== "gen";
+  els.chatPanel.hidden = view !== "chat";
+  els.galleryView.hidden = view !== "gallery";
   for (const tab of els.stageTabs.children) {
     tab.classList.toggle("is-active", tab.dataset.view === view);
   }
   if (view === "web") {
     const service = serviceMap.get(stageKey);
     if (service) updateStageContent(service);
+  }
+  if (view === "gallery") loadGalleryView();
+  if (view === "chat") {
+    ensureChatModels();
+    renderChat();
   }
 }
 
@@ -561,6 +683,7 @@ function showGenerated(url, name = null) {
   if (!url) return;
   currentImageName = name;
   els.genEmpty.hidden = true;
+  els.genImage.hidden = false;
   els.genImage.classList.add("is-visible");
   els.genImage.src = `${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`;
 }
@@ -586,6 +709,36 @@ async function attachActiveJob() {
   } catch {
     /* 没有正在跑的任务 */
   }
+}
+
+async function loadGalleryView() {
+  els.galleryMasonry.innerHTML = '<p class="procs__empty">读取中…</p>';
+  try {
+    const response = await fetch("/api/gallery?limit=60", { cache: "no-store" });
+    const data = await response.json();
+    els.galleryMasonry.innerHTML = "";
+    for (const item of data.images || []) {
+      const image = document.createElement("img");
+      image.src = item.url;
+      image.alt = item.name;
+      image.title = item.name;
+      image.loading = "lazy";
+      image.addEventListener("click", () => openLightbox(item));
+      els.galleryMasonry.append(image);
+    }
+    if (!(data.images || []).length) {
+      els.galleryMasonry.innerHTML = '<p class="procs__empty">output 目录里还没有图</p>';
+    }
+  } catch (error) {
+    els.galleryMasonry.innerHTML = `<p class="dialog__error">读取失败：${error.message}</p>`;
+  }
+}
+
+function openLightbox(item) {
+  lightboxName = item.name;
+  els.lightboxTitle.textContent = item.name;
+  els.lightboxImage.src = item.url;
+  if (!els.lightboxDialog.open) els.lightboxDialog.showModal();
 }
 
 async function loadGallery() {
@@ -756,11 +909,13 @@ function updateGalleryConfirmLabel() {
 async function deleteImages(names, { refreshGrid = false } = {}) {
   if (!names.length) return;
   const result = await postJson("/api/image/delete", { names });
-  toast(result.message || "删除完成", result.ok ? "ok" : "error");
+  toast(result.ok ? "所删除内容已进Windows回收站" : (result.message || "删除失败"),
+        result.ok ? "ok" : "error");
   if (!result.ok) return;
   if (currentImageName && names.includes(currentImageName)) {
     currentImageName = null;
     els.genImage.classList.remove("is-visible");
+    els.genImage.hidden = true;
     els.genImage.src = "";
     els.genEmpty.hidden = false;
   }
@@ -768,6 +923,7 @@ async function deleteImages(names, { refreshGrid = false } = {}) {
     await openGalleryDialog();
   }
   loadGallery();
+  if (stageView === "gallery") loadGalleryView();
 }
 
 async function openGalleryDialog() {
@@ -822,11 +978,14 @@ function switchStage(key, starting = false) {
   els.stageSub.textContent = service.ui.replace(/^https?:\/\//, "");
 
   const isComfy = key === "comfyui";
+  const isOllama = key === "ollama";
   els.stageTabs.hidden = !isComfy;
   if (isComfy) {
     applyStageView("gen");
     loadGallery();
     attachActiveJob();
+  } else if (isOllama) {
+    applyStageView("chat");
   } else {
     delete els.stage.dataset.view;
   }
@@ -868,6 +1027,9 @@ function closeStage() {
   stageKey = null;
   delete els.stage.dataset.view;
   els.stageTabs.hidden = true;
+  els.genPanel.hidden = true;
+  els.chatPanel.hidden = true;
+  els.galleryView.hidden = true;
   els.stage.hidden = true;
   els.splitter.hidden = true;
   els.app.dataset.stage = "closed";
@@ -995,6 +1157,27 @@ els.genReverse.addEventListener("click", () => els.genFile.click());
 els.genFile.addEventListener("change", () => reverseFromFile(els.genFile.files[0]));
 els.genAll.addEventListener("click", openGalleryDialog);
 
+els.chatForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  sendChat();
+});
+els.chatInput.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.shiftKey) {
+    event.preventDefault();
+    sendChat();
+  }
+});
+els.chatModels.addEventListener("click", openOllamaDialog);
+els.chatClear.addEventListener("click", () => {
+  if (!chatMessages.length) return;
+  askConfirm("清空这段聊天记录？", () => {
+    chatMessages = [];
+    saveChat();
+    renderChat();
+    els.chatStatus.textContent = "";
+  });
+});
+
 els.genDelete.addEventListener("click", () => {
   if (!currentImageName) {
     toast("现在没有显示任何图", "error");
@@ -1014,6 +1197,15 @@ els.galleryConfirm.addEventListener("click", () => {
   askConfirm(`删除选中的 ${names.length} 张图？`, async () => {
     setGalleryDeleteMode(false);
     await deleteImages(names, { refreshGrid: true });
+  });
+});
+
+els.lightboxDelete.addEventListener("click", () => {
+  if (!lightboxName) return;
+  const name = lightboxName;
+  askConfirm(`删除这张图？\n${name}`, async () => {
+    await deleteImages([name]);
+    els.lightboxDialog.close();
   });
 });
 
@@ -1593,6 +1785,18 @@ if (params.get("open") === "ollama") {
 if (params.get("ctx")) {
   setTimeout(() => openContextMenu(params.get("ctx"), 860, 150), 1100);
 }
+if (params.get("stageview") === "gallery") {
+  setTimeout(() => applyStageView("gallery"), 1100);
+}
+if (params.get("chatdemo") === "1") {
+  setTimeout(() => {
+    chatMessages = [
+      { role: "user", content: "帮我安排一下今晚的时间：要画一张图、看半小时教材、还要早点睡。" },
+      { role: "assistant", content: "按「先难后易、留缓冲」来排：\n1. 20:00-20:40 画图（趁脑子清醒，先定提示词和尺寸）\n2. 20:40-21:10 看教材（一次只读一章，做三行笔记）\n3. 21:10-21:30 收尾：图存好、笔记归档\n4. 21:30 后不再开新任务，22:30 前睡。\n如果画图超时，就砍掉教材的笔记，只划重点。" },
+    ];
+    renderChat();
+  }, 1300);
+}
 if (params.get("gallery") === "1") {
   setTimeout(openGalleryDialog, 1400);
 }
@@ -1630,10 +1834,17 @@ if (params.get("scroll")) {
   }, 800);
 }
 
+loadChat();
 initTheme();
 syncArtSize();
 syncArtScroll();
 startLoop();
+
+
+
+
+
+
 
 
 

@@ -35,6 +35,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 import config
+import chat
 import actions
 import gpu
 import icons
@@ -413,6 +414,8 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 self._json(imagegen.describe(image))
             elif path == "/api/image/free":
                 self._json(imagegen.free_vram())
+            elif path == "/api/chat":
+                self._json(chat.chat(payload.get("model") or "", payload.get("messages") or []))
             elif path == "/api/image/delete":
                 names = payload.get("names") or []
                 if not isinstance(names, list):
@@ -531,6 +534,7 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
 
 
 

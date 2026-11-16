@@ -115,6 +115,7 @@
           <span class="stage__state" id="stage-state">启动中</span>
           <div class="stage__tabs" id="stage-tabs" hidden>
             <button type="button" class="stage__tab is-active" data-view="gen">生图</button>
+            <button type="button" class="stage__tab" data-view="gallery">画廊</button>
             <button type="button" class="stage__tab" data-view="web">原生界面</button>
           </div>
           <div class="stage__actions">
@@ -176,6 +177,26 @@
               <img class="gen__image" id="gen-image" alt="生成的图片" hidden>
             </div>
             <div class="gen__gallery" id="gen-gallery" aria-label="最近的图"></div>
+          </div>
+
+          <!-- 本地聊天 -->
+          <div class="chat" id="chat-panel" hidden>
+            <div class="chat__bar">
+              <select class="gen__select" id="chat-model" title="模型"></select>
+              <button class="btn btn--sm" id="chat-models" type="button">模型清单</button>
+              <button class="btn btn--sm" id="chat-clear" type="button">清空</button>
+              <span class="chat__status" id="chat-status"></span>
+            </div>
+            <div class="chat__log" id="chat-log"></div>
+            <form class="chat__form" id="chat-form">
+              <textarea id="chat-input" rows="2" placeholder="跟本地模型聊天…（Enter 发送，Shift+Enter 换行）"></textarea>
+              <button class="btn btn--primary" id="chat-send" type="submit">发送</button>
+            </form>
+          </div>
+
+          <!-- 画廊瀑布流 -->
+          <div class="gallery-view" id="gallery-view">
+            <div class="gallery-masonry" id="gallery-masonry"></div>
           </div>
         </div>
       </div>
@@ -240,6 +261,17 @@
     <div class="gallery-grid" id="gallery-grid"></div>
   </dialog>
 
+  <dialog class="dialog dialog--lightbox" id="lightbox-dialog" aria-labelledby="lightbox-title">
+    <form method="dialog" class="dialog__head">
+      <h3 id="lightbox-title">图片</h3>
+      <button class="dialog__close" value="close" aria-label="关闭">✕</button>
+    </form>
+    <img class="lightbox__image" id="lightbox-image" alt="">
+    <div class="dialog__actions">
+      <button class="btn btn--danger" id="lightbox-delete" type="button">删除这张</button>
+    </div>
+  </dialog>
+
   <dialog class="dialog" id="confirm-dialog" aria-labelledby="confirm-title">
     <form method="dialog" class="dialog__head">
       <h3 id="confirm-title">确认删除</h3>
@@ -272,6 +304,8 @@
   <script src="/app.js"></script>
 </body>
 </html>
+
+
 
 
 

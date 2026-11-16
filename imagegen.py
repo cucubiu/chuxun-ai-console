@@ -20,6 +20,9 @@ import urllib.request
 import uuid
 from pathlib import Path
 
+import ctypes
+from ctypes import wintypes
+
 import actions
 
 COMFY = "http://127.0.0.1:8188"
@@ -472,22 +475,65 @@ def gallery(limit: int = 12) -> list[dict]:
 
 
 
+
+# ---------------------------------------------------------------- 回收站
+_shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+
+
+class _SHFILEOPSTRUCTW(ctypes.Structure):
+    _fields_ = [
+        ("hwnd", wintypes.HWND),
+        ("wFunc", wintypes.UINT),
+        ("pFrom", ctypes.c_wchar_p),
+        ("pTo", ctypes.c_wchar_p),
+        ("fFlags", wintypes.WORD),
+        ("fAnyOperationsAborted", wintypes.BOOL),
+        ("hNameMappings", ctypes.c_void_p),
+        ("lpszProgressTitle", ctypes.c_wchar_p),
+    ]
+
+
+def _recycle(paths: list[Path]) -> bool:
+    """把文件丢进 Windows 回收站（FOF_ALLOWUNDO），失败返回 False。"""
+    if not paths:
+        return False
+    try:
+        joined = "\0".join(str(p) for p in paths) + "\0\0"
+        buffer = ctypes.create_unicode_buffer(joined, len(joined) + 1)
+        operation = _SHFILEOPSTRUCTW()
+        operation.wFunc = 3              # FO_DELETE
+        operation.pFrom = ctypes.cast(buffer, ctypes.c_wchar_p)
+        operation.fFlags = 0x0040 | 0x0010 | 0x0004 | 0x0400  # ALLOWUNDO|NOCONFIRMATION|SILENT|NOERRORUI
+        result = _shell32.SHFileOperationW(ctypes.byref(operation))
+        return result == 0 and not operation.fAnyOperationsAborted
+    except (OSError, ValueError):
+        return False
+
 def delete_images(names: list[str]) -> dict:
-    """删除 output 目录里的图（只接受该目录下的图片文件名）。"""
-    deleted, failed = [], []
+    """删除 output 目录里的图：优先丢进 Windows 回收站，失败才直接删。"""
+    targets, failed = [], []
     for name in names:
         path = resolve_image(name)
         if not path or path.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
             failed.append(name)
             continue
-        try:
-            path.unlink()
-            deleted.append(name)
-        except OSError:
-            failed.append(name)
+        targets.append(path)
+
+    deleted = []
+    if targets:
+        if _recycle(targets):
+            deleted = [path.name for path in targets]
+        else:
+            for path in targets:
+                try:
+                    path.unlink()
+                    deleted.append(path.name)
+                except OSError:
+                    failed.append(path.name)
+
     if not deleted:
         return {"ok": False, "message": "没有删掉任何文件", "deleted": [], "failed": failed}
-    message = f"已删除 {len(deleted)} 张图"
+    message = f"已删除 {len(deleted)} 张图（Windows 回收站）"
     if failed:
         message += f"，{len(failed)} 张失败"
     return {"ok": True, "message": message, "deleted": deleted, "failed": failed}
@@ -502,6 +548,7 @@ def resolve_image(name: str) -> Path | None:
     except ValueError:
         return None
     return path if path.is_file() else None
+
 
 
 
