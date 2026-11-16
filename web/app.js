@@ -296,7 +296,7 @@ function openLoadDialog(key) {
 
   els.pickTitle.textContent = "先卸载哪些服务？";
   els.pickNote.textContent =
-    `确定后先卸载勾选的服务，再加载「${target.name}」。没勾就只加载。`;
+    `确定后先卸载勾选的服务，再加载「${target.name}」（预计 ${etaText(target.key)}）。没勾就只加载。`;
   els.pickList.innerHTML = "";
 
   for (const service of serviceMap.values()) {
@@ -336,7 +336,7 @@ async function confirmLoad() {
   openStage(target.key, true);
 
   actionBusy = true;
-  const pending = toast(`正在加载「${target.name}」…`, "info", true);
+  const pending = toast(`正在加载「${target.name}」…（预计 ${etaText(target.key)}）`, "info", true);
   try {
     if (keys.length) {
       const unload = await postJson("/api/unload", { keys });
@@ -418,6 +418,8 @@ let chatBusy = false;
 let chatPending = [];
 const ATTACH_MAX = 6;
 const CHAT_KEY = "console-chat-sessions-v1";
+const LOAD_ETA = { ollama: 60, comfyui: 90, workbench: 30, astrbot: 30, vcclient: 15 };
+const etaText = (key) => `约 ${LOAD_ETA[key] ?? 30} 秒`;
 const CHAT_ACTIVE_KEY = "console-chat-active-v1";
 let prevDashWidth = null;
 
@@ -1441,7 +1443,7 @@ function switchStage(key, starting = false) {
     els.stageFrame.src = "about:blank";
     els.stageFrame.dataset.url = "";
     els.stagePlaceholder.hidden = false;
-    els.phTitle.textContent = `正在启动 ${service.name}…`;
+    els.phTitle.textContent = `正在启动 ${service.name}…（预计 ${etaText(key)}）`;
     els.phNote.textContent = "起来后这里会自动显示界面；若一直空白，点右上角「外部打开」。";
     els.stageLoad.hidden = true;
   } else {
@@ -1510,10 +1512,10 @@ async function loadStagedService() {
   stageStartingKey = key;
   els.stageLoad.disabled = true;
   els.stageLoad.textContent = "启动中…";
-  els.phTitle.textContent = `正在启动 ${service.name}…`;
+  els.phTitle.textContent = `正在启动 ${service.name}…（预计 ${etaText(key)}）`;
   els.phNote.textContent = "起来后这里会自动显示界面；若一直空白，点右上角「外部打开」。";
 
-  const pending = toast(`正在加载「${service.name}」…`, "info", true);
+  const pending = toast(`正在加载「${service.name}」…（预计 ${etaText(key)}）`, "info", true);
   try {
     const result = await postJson(`/api/service/${encodeURIComponent(key)}/load`);
     toast(result.message, result.ok ? "ok" : "error");
@@ -2393,6 +2395,7 @@ initTheme();
 syncArtSize();
 syncArtScroll();
 startLoop();
+
 
 
 

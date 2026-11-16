@@ -31,7 +31,7 @@ CREATE_NEW_PROCESS_GROUP = 0x00000200
 
 # 防止「冷启动中重复点击」拉出一堆实例抢端口
 STARTING_TTL = 180
-_STARTING: dict[str, float] = {}
+_STARTING: dict[str, dict] = {}
 
 
 # ---------------------------------------------------------------- HTTP 小工具
@@ -185,6 +185,28 @@ def _spawn(spec: dict) -> int | None:
             handle.close()  # 子进程已复制句柄，父进程关掉自己的
 
 
+
+def _pid_alive(pid: int) -> bool:
+    """Windows: 进程是否还活着（用于判断启动保护能不能清掉）。"""
+    if not pid:
+        return False
+    try:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, int(pid))  # QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return False
+            return code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    except (OSError, ValueError):
+        return False
+
 def _start_if_down(service: dict) -> dict:
     port = int(service["port"])
     key = service["key"]
@@ -194,11 +216,13 @@ def _start_if_down(service: dict) -> dict:
 
     now = time.time()
     last = _STARTING.get(key)
-    if last and now - last < STARTING_TTL:
-        return {
-            "started": False,
-            "message": "已经在启动中了（冷启动约 1 分钟），别重复点，界面会自动出来",
-        }
+    if last and now - last.get("ts", 0) < STARTING_TTL:
+        if _pid_alive(last.get("pid", 0)):
+            return {
+                "started": False,
+                "message": "已经在启动中了（冷启动约 1 分钟），别重复点，界面会自动出来",
+            }
+        _STARTING.pop(key, None)  # 进程已经没了，别拦着重新启动
 
     spec = service.get("start")
     if not spec:
@@ -211,7 +235,7 @@ def _start_if_down(service: dict) -> dict:
     pid = _spawn(spec)
     if not pid:
         return {"started": False, "message": "启动失败：命令没能执行"}
-    _STARTING[key] = now
+    _STARTING[key] = {"ts": now, "pid": pid}
 
     wait = float(spec.get("wait", 3))
     up = _wait_port(port, wait)
@@ -358,5 +382,6 @@ def service_usage(service: dict, vram_map: dict[int, int],
         "models": claimed,
         "loaded": bool(vram_bytes),
     }
+
 
 
