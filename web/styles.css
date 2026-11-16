@@ -8,9 +8,9 @@
 
   /* 底色与层级 */
   --bg: #060a11;
-  --bg-soft: #0b1220;
-  --surface: #101a28;
-  --surface-2: #16223377;
+  --bg-soft: rgba(11, 18, 32, 0.55);
+  --surface: rgba(16, 26, 40, 0.66);
+  --surface-2: rgba(22, 34, 51, 0.45);
   --line: rgba(148, 163, 184, 0.14);
   --line-strong: rgba(148, 163, 184, 0.32);
 
@@ -1220,8 +1220,49 @@ body { overflow: hidden; }
   transition: opacity 0.5s ease;
 }
 
-[data-theme="dark"] .art-bg,
-[data-theme="dark"] .art-veil { display: none; }
+/* 暗色：同一张画反相成线稿，再用暗色蒙版压住 */
+[data-theme="dark"] .art-bg {
+  display: block;
+  filter: invert(1) brightness(0.95) contrast(1.06);
+  opacity: 0.92;
+}
+
+[data-theme="dark"] .art-veil {
+  display: block;
+  background: linear-gradient(180deg,
+      rgba(4, 8, 15, 0.58) 0%,
+      rgba(4, 8, 15, 0.34) 42%,
+      rgba(4, 8, 15, 0.62) 100%);
+}
+
+[data-theme="dark"] .hero,
+[data-theme="dark"] .card,
+[data-theme="dark"] .meter,
+[data-theme="dark"] .stage__bar {
+  -webkit-backdrop-filter: blur(16px) saturate(1.12);
+  backdrop-filter: blur(16px) saturate(1.12);
+}
+
+[data-theme="dark"] .card,
+[data-theme="dark"] .meter {
+  background: linear-gradient(180deg, rgba(18, 28, 44, 0.66), rgba(10, 16, 28, 0.50));
+  border-color: rgba(148, 163, 184, 0.22);
+}
+
+[data-theme="dark"] .hero {
+  background:
+    radial-gradient(1200px 380px at 12% -30%, rgba(45, 212, 191, 0.10), transparent 60%),
+    radial-gradient(900px 320px at 92% -20%, rgba(129, 140, 248, 0.12), transparent 62%),
+    linear-gradient(180deg, rgba(18, 28, 44, 0.64), rgba(10, 16, 28, 0.44));
+  border-color: rgba(148, 163, 184, 0.24);
+}
+
+[data-theme="dark"] .dash,
+[data-theme="dark"] .stage,
+[data-theme="dark"] .splitter { background: transparent; }
+
+[data-theme="dark"] .dialog,
+[data-theme="dark"] .toast { background: rgba(13, 21, 34, 0.94); }
 
 body { background: #f2f5f9; }
 [data-theme="dark"] body { background: var(--bg); }
@@ -1545,4 +1586,53 @@ body[data-art="on"] .art-hint { opacity: 1; }
   transition:
     transform 0.9s cubic-bezier(0.55, 0, 0.2, 1),
     opacity 0.7s ease;
+}
+
+
+
+/* 暗色：标题与小页脚也垫一层，线稿别穿字 */
+[data-theme="dark"] .section__head {
+  padding: 5px 10px;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 10px;
+  background: rgba(10, 16, 28, 0.55);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+
+[data-theme="dark"] .foot {
+  padding: 10px 12px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 12px;
+  background: rgba(10, 16, 28, 0.5);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+
+/* 暗色不要泡泡，只要光晕 */
+[data-theme="dark"] .bubble-layer { display: none; }
+
+/* 暗色悬停：厚描边 + 多层彩色辉光 */
+[data-theme="dark"] .hero::before,
+[data-theme="dark"] .card::before,
+[data-theme="dark"] .meter::before {
+  padding: 4px;
+}
+
+[data-theme="dark"] .hero:hover,
+[data-theme="dark"] .card:hover,
+[data-theme="dark"] .meter:hover,
+[data-theme="dark"] .hero.force-hover,
+[data-theme="dark"] .card.force-hover,
+[data-theme="dark"] .meter.force-hover {
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.12),
+    0 0 18px 2px rgba(255, 79, 123, 0.55),
+    0 0 42px 10px rgba(139, 92, 246, 0.48),
+    0 0 78px 24px rgba(63, 200, 255, 0.34);
+}
+
+[data-theme="dark"] .sheen {
+  background: linear-gradient(100deg,
+    transparent, rgba(255, 255, 255, 0.30) 48%, transparent);
 }

@@ -774,7 +774,6 @@ function syncArtSize() {
 }
 
 function syncArtScroll() {
-  if (document.documentElement.dataset.theme === "dark") return;
   const maxShift = Math.max(0, artCoveredHeight() - window.innerHeight);
   const offset = Math.min(Math.max(0, els.dash.scrollTop), maxShift);
   artBg.style.transform = `translate3d(0, ${-offset}px, 0)`;
@@ -820,6 +819,7 @@ function attachBubbles(host) {
   let timer = null;
   host.addEventListener("pointerenter", () => {
     if (document.body.dataset.art === "on") return;
+    if (document.documentElement.dataset.theme === "dark") return;
     for (let i = 0; i < 10; i++) makeBubble(layer);
     timer = setInterval(() => {
       makeBubble(layer);
@@ -833,6 +833,7 @@ function attachBubbles(host) {
 }
 
 function spawnDebugBubbles() {
+  if (document.documentElement.dataset.theme === "dark") return;
   document.querySelectorAll(".hero, .card, .meter").forEach((host) => {
     const layer = host.querySelector(".bubble-layer");
     if (!layer) return;
@@ -1002,6 +1003,8 @@ initTheme();
 syncArtSize();
 syncArtScroll();
 startLoop();
+
+
 
 
 
