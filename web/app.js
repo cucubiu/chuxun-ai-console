@@ -39,15 +39,10 @@ const els = {
   genSeedRandom: document.getElementById("gen-seed-random"),
   genReverse: document.getElementById("gen-reverse"),
   genFile: document.getElementById("gen-file"),
-  genAll: document.getElementById("gen-all"),
   genDelete: document.getElementById("gen-delete"),
   genDownload: document.getElementById("gen-download"),
   genWorkflow: document.getElementById("gen-workflow"),
-  galleryDownload: document.getElementById("gallery-download"),
   notice: document.getElementById("notice"),
-  galleryDelete: document.getElementById("gallery-delete"),
-  galleryConfirm: document.getElementById("gallery-confirm"),
-  galleryCancel: document.getElementById("gallery-cancel"),
   galleryTip: document.getElementById("gallery-tip"),
   confirmDialog: document.getElementById("confirm-dialog"),
   confirmText: document.getElementById("confirm-text"),
@@ -55,9 +50,13 @@ const els = {
   confirmCancel: document.getElementById("confirm-cancel"),
   genFree: document.getElementById("gen-free"),
   genProgress: document.getElementById("gen-progress"),
-  galleryDialog: document.getElementById("gallery-dialog"),
-  galleryGrid: document.getElementById("gallery-grid"),
   galleryView: document.getElementById("gallery-view"),
+  gallerySelectDelete: document.getElementById("gallery-select-delete"),
+  gallerySelectDownload: document.getElementById("gallery-select-download"),
+  galleryModeConfirm: document.getElementById("gallery-mode-confirm"),
+  galleryModeCancel: document.getElementById("gallery-mode-cancel"),
+  chatNew: document.getElementById("chat-new"),
+  chatList: document.getElementById("chat-list"),
   galleryMasonry: document.getElementById("gallery-masonry"),
   lightboxDialog: document.getElementById("lightbox-dialog"),
   lightboxImage: document.getElementById("lightbox-image"),
@@ -407,9 +406,11 @@ let currentImageName = null;
 let galleryMode = null; // "delete" | "download"
 let confirmAction = null;
 let lightboxName = null;
-let chatMessages = [];
+let chatSessions = [];
+let activeChatId = null;
 let chatBusy = false;
-const CHAT_KEY = "console-chat-history";
+const CHAT_KEY = "console-chat-sessions-v1";
+const CHAT_ACTIVE_KEY = "console-chat-active-v1";
 let prevDashWidth = null;
 
 function loadFrame(service, online) {
@@ -562,9 +563,31 @@ async function railUnload(key) {
   }
 }
 
+function currentChat() {
+  return chatSessions.find((session) => session.id === activeChatId) || null;
+}
+
+function titleFor(messages) {
+  const first = messages.find((message) => message.role === "user" && message.content.trim());
+  if (!first) return "新对话";
+  const text = first.content.replace(/\s+/g, " ").trim();
+  return text.length > 18 ? `${text.slice(0, 18)}…` : text;
+}
+
+function newChatSession() {
+  const id = `c${Date.now()}${Math.floor(Math.random() * 1000)}`;
+  const now = Date.now();
+  const session = { id, title: "新对话", messages: [], createdAt: now, updatedAt: now };
+  chatSessions.push(session);
+  activeChatId = id;
+  saveChat();
+  return session;
+}
+
 function saveChat() {
   try {
-    localStorage.setItem(CHAT_KEY, JSON.stringify(chatMessages.slice(-40)));
+    localStorage.setItem(CHAT_KEY, JSON.stringify(chatSessions.slice(-30)));
+    localStorage.setItem(CHAT_ACTIVE_KEY, activeChatId || "");
   } catch {
     /* 存不下就算了 */
   }
@@ -573,24 +596,120 @@ function saveChat() {
 function loadChat() {
   try {
     const saved = JSON.parse(localStorage.getItem(CHAT_KEY) || "[]");
-    chatMessages = Array.isArray(saved)
-      ? saved.filter((m) => m && (m.role === "user" || m.role === "assistant") && m.content)
-      : [];
+    if (Array.isArray(saved)) {
+      chatSessions = saved
+        .filter((session) => session && Array.isArray(session.messages))
+        .map((session) => ({
+          id: String(session.id || `c${Math.random()}`),
+          title: session.title || titleFor(session.messages),
+          messages: session.messages.filter(
+            (message) => message && (message.role === "user" || message.role === "assistant") && message.content),
+          createdAt: session.createdAt || Date.now(),
+          updatedAt: session.updatedAt || Date.now(),
+        }));
+    }
   } catch {
-    chatMessages = [];
+    chatSessions = [];
+  }
+
+  if (!chatSessions.length) {
+    let legacy = [];
+    try {
+      legacy = JSON.parse(localStorage.getItem("console-chat-history") || "[]");
+    } catch {
+      legacy = [];
+    }
+    const session = newChatSession();
+    if (Array.isArray(legacy)) {
+      session.messages = legacy.filter(
+        (message) => message && (message.role === "user" || message.role === "assistant") && message.content);
+      session.title = titleFor(session.messages);
+      session.updatedAt = Date.now();
+    }
+  }
+
+  const savedActive = localStorage.getItem(CHAT_ACTIVE_KEY) || "";
+  activeChatId = chatSessions.some((session) => session.id === savedActive)
+    ? savedActive
+    : chatSessions[0].id;
+}
+
+function formatChatTime(timestamp) {
+  const date = new Date(timestamp);
+  const today = new Date();
+  if (date.toDateString() === today.toDateString()) {
+    return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+  }
+  return `${date.getMonth() + 1}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function renderChatSidebar() {
+  els.chatList.innerHTML = "";
+  const sorted = [...chatSessions].sort((a, b) => b.updatedAt - a.updatedAt);
+  for (const session of sorted) {
+    const item = document.createElement("div");
+    item.className = `chat__item${session.id === activeChatId ? " is-active" : ""}`;
+    item.tabIndex = 0;
+    item.setAttribute("role", "button");
+
+    const title = document.createElement("span");
+    title.className = "chat__item-title";
+    title.textContent = session.title || "新对话";
+
+    const time = document.createElement("span");
+    time.className = "chat__item-time";
+    time.textContent = formatChatTime(session.updatedAt);
+
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "chat__item-del";
+    remove.textContent = "×";
+    remove.title = "删除这段对话";
+    remove.addEventListener("click", (event) => {
+      event.stopPropagation();
+      askConfirm(`删除「${session.title || "新对话"}」这段对话？`, () => deleteChatSession(session.id));
+    });
+
+    item.append(title, time, remove);
+    item.addEventListener("click", () => {
+      activeChatId = session.id;
+      saveChat();
+      renderChat();
+      renderChatSidebar();
+    });
+    item.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        item.click();
+      }
+    });
+    els.chatList.append(item);
   }
 }
 
+function deleteChatSession(id) {
+  chatSessions = chatSessions.filter((session) => session.id !== id);
+  if (!chatSessions.length) newChatSession();
+  if (!chatSessions.some((session) => session.id === activeChatId)) {
+    activeChatId = chatSessions[0].id;
+  }
+  saveChat();
+  renderChat();
+  renderChatSidebar();
+}
+
 function renderChat() {
+  const chat = currentChat();
+  const messages = chat ? chat.messages : [];
   els.chatLog.innerHTML = "";
-  if (!chatMessages.length) {
+  if (!messages.length) {
     const empty = document.createElement("div");
     empty.className = "chat__empty";
     empty.textContent = "跟本地模型聊两句。\n第一次回复会加载 9B（约 30 秒），之后会快一些。";
     els.chatLog.append(empty);
     return;
   }
-  for (const message of chatMessages) {
+  for (const message of messages) {
     const bubble = document.createElement("div");
     bubble.className = `chat__msg chat__msg--${message.role}`;
     bubble.textContent = message.content;
@@ -625,10 +744,14 @@ async function sendChat() {
   const text = els.chatInput.value.trim();
   if (!text) return;
 
-  chatMessages.push({ role: "user", content: text });
+  const chat = currentChat() || newChatSession();
+  chat.messages.push({ role: "user", content: text });
+  chat.updatedAt = Date.now();
+  chat.title = titleFor(chat.messages);
   els.chatInput.value = "";
   saveChat();
   renderChat();
+  renderChatSidebar();
 
   chatBusy = true;
   els.chatSend.disabled = true;
@@ -641,12 +764,14 @@ async function sendChat() {
   try {
     const result = await postJson("/api/chat", {
       model: els.chatModel.value || "qwen3.5:9b",
-      messages: chatMessages,
+      messages: chat.messages,
     });
     if (!result.ok) throw new Error(result.message || "模型没有回复");
-    chatMessages.push({ role: "assistant", content: result.reply });
+    chat.messages.push({ role: "assistant", content: result.reply });
+    chat.updatedAt = Date.now();
     saveChat();
     renderChat();
+    renderChatSidebar();
     els.chatStatus.textContent = `${result.elapsed}s · ${result.model}`;
   } catch (error) {
     els.chatStatus.textContent = "出错了";
@@ -671,9 +796,14 @@ function applyStageView(view) {
     const service = serviceMap.get(stageKey);
     if (service) updateStageContent(service);
   }
-  if (view === "gallery") loadGalleryView();
+  if (view !== "gallery" && galleryMode) setGalleryMode(null);
+  if (view === "gallery") {
+    setGalleryMode(null);
+    loadGalleryView();
+  }
   if (view === "chat") {
     ensureChatModels();
+    renderChatSidebar();
     renderChat();
   }
 }
@@ -788,17 +918,35 @@ async function loadGalleryView() {
     const data = await response.json();
     els.galleryMasonry.innerHTML = "";
     for (const item of data.images || []) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "gallery-item";
+      button.dataset.name = item.name;
+      button.title = item.name;
+
       const image = document.createElement("img");
       image.src = item.url;
       image.alt = item.name;
-      image.title = item.name;
       image.loading = "lazy";
-      image.addEventListener("click", () => openLightbox(item));
-      els.galleryMasonry.append(image);
+
+      const check = document.createElement("span");
+      check.className = "gallery-item__check";
+      button.append(image, check);
+
+      button.addEventListener("click", () => {
+        if (galleryMode) {
+          button.classList.toggle("is-selected");
+          updateGalleryConfirmLabel();
+          return;
+        }
+        openLightbox(item);
+      });
+      els.galleryMasonry.append(button);
     }
     if (!(data.images || []).length) {
       els.galleryMasonry.innerHTML = '<p class="procs__empty">output 目录里还没有图</p>';
     }
+    els.galleryMasonry.classList.toggle("is-selecting", Boolean(galleryMode));
   } catch (error) {
     els.galleryMasonry.innerHTML = `<p class="dialog__error">读取失败：${error.message}</p>`;
   }
@@ -957,18 +1105,18 @@ async function reverseFromFile(file) {
 function setGalleryMode(mode) {
   galleryMode = mode;
   const active = Boolean(mode);
-  els.galleryGrid.classList.toggle("is-selecting", active);
-  els.galleryDelete.hidden = active;
-  els.galleryDownload.hidden = active;
-  els.galleryConfirm.hidden = !active;
-  els.galleryCancel.hidden = !active;
+  els.galleryMasonry.classList.toggle("is-selecting", active);
+  els.gallerySelectDelete.hidden = active;
+  els.gallerySelectDownload.hidden = active;
+  els.galleryModeConfirm.hidden = !active;
+  els.galleryModeCancel.hidden = !active;
   els.galleryTip.textContent = !active
     ? "点「删除」或「下载」后可以多选"
     : mode === "delete"
       ? "点图片选择，可多选，选好后点「确定删除」"
       : "点图片选择，可多选，选好后点「确定下载」";
   if (!active) {
-    for (const item of els.galleryGrid.querySelectorAll(".gallery-item.is-selected")) {
+    for (const item of els.galleryMasonry.querySelectorAll(".gallery-item.is-selected")) {
       item.classList.remove("is-selected");
     }
   }
@@ -976,14 +1124,14 @@ function setGalleryMode(mode) {
 }
 
 function updateGalleryConfirmLabel() {
-  const count = els.galleryGrid.querySelectorAll(".gallery-item.is-selected").length;
+  const count = els.galleryMasonry.querySelectorAll(".gallery-item.is-selected").length;
   const verb = galleryMode === "delete" ? "确定删除" : "确定下载";
-  els.galleryConfirm.textContent = count ? `${verb} (${count})` : verb;
-  els.galleryConfirm.disabled = count === 0;
-  els.galleryConfirm.classList.toggle("btn--danger", galleryMode === "delete");
+  els.galleryModeConfirm.textContent = count ? `${verb} (${count})` : verb;
+  els.galleryModeConfirm.disabled = count === 0;
+  els.galleryModeConfirm.classList.toggle("btn--danger", galleryMode === "delete");
 }
 
-async function deleteImages(names, { refreshGrid = false } = {}) {
+async function deleteImages(names) {
   if (!names.length) return;
   const result = await postJson("/api/image/delete", { names });
   if (!result.ok) {
@@ -998,56 +1146,12 @@ async function deleteImages(names, { refreshGrid = false } = {}) {
     els.genImage.src = "";
     els.genEmpty.hidden = false;
   }
-  if (refreshGrid) {
-    await openGalleryDialog();
-  }
   loadGallery();
-  if (stageView === "gallery") loadGalleryView();
-}
-
-async function openGalleryDialog() {
-  if (!els.galleryDialog.open) els.galleryDialog.showModal();
-  els.galleryGrid.innerHTML = '<p class="dialog__loading">读取中…</p>';
-  try {
-    const response = await fetch("/api/gallery?limit=60", { cache: "no-store" });
-    const data = await response.json();
-    els.galleryGrid.innerHTML = "";
-    for (const item of data.images || []) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "gallery-item";
-      button.dataset.name = item.name;
-      button.title = item.name;
-
-      const image = document.createElement("img");
-      image.src = item.url;
-      image.alt = item.name;
-      image.loading = "lazy";
-
-      const check = document.createElement("span");
-      check.className = "gallery-item__check";
-      button.append(image, check);
-
-      button.addEventListener("click", () => {
-        if (galleryMode) {
-          button.classList.toggle("is-selected");
-          updateGalleryConfirmLabel();
-          return;
-        }
-        showGenerated(item.url, item.name);
-        els.galleryDialog.close();
-      });
-      els.galleryGrid.append(button);
-    }
-    if (!(data.images || []).length) {
-      els.galleryGrid.innerHTML = '<p class="procs__empty">output 目录里还没有图</p>';
-    }
+  if (stageView === "gallery") {
     setGalleryMode(null);
-  } catch (error) {
-    els.galleryGrid.innerHTML = `<p class="dialog__error">读取失败：${error.message}</p>`;
+    loadGalleryView();
   }
 }
-
 function switchStage(key, starting = false) {
   const service = serviceMap.get(key);
   if (!service) return;
@@ -1234,7 +1338,6 @@ els.genSeedRandom.addEventListener("click", () => {
 });
 els.genReverse.addEventListener("click", () => els.genFile.click());
 els.genFile.addEventListener("change", () => reverseFromFile(els.genFile.files[0]));
-els.genAll.addEventListener("click", openGalleryDialog);
 
 els.chatForm.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -1248,13 +1351,23 @@ els.chatInput.addEventListener("keydown", (event) => {
 });
 els.chatModels.addEventListener("click", openOllamaDialog);
 els.chatClear.addEventListener("click", () => {
-  if (!chatMessages.length) return;
-  askConfirm("清空这段聊天记录？", () => {
-    chatMessages = [];
+  const chat = currentChat();
+  if (!chat || !chat.messages.length) return;
+  askConfirm("清空当前这段对话？", () => {
+    chat.messages = [];
+    chat.title = "新对话";
+    chat.updatedAt = Date.now();
     saveChat();
     renderChat();
+    renderChatSidebar();
     els.chatStatus.textContent = "";
   });
+});
+els.chatNew.addEventListener("click", () => {
+  newChatSession();
+  renderChat();
+  renderChatSidebar();
+  els.chatInput.focus();
 });
 
 els.genDelete.addEventListener("click", () => {
@@ -1263,25 +1376,25 @@ els.genDelete.addEventListener("click", () => {
     return;
   }
   askConfirm(`删除这张图？\n${currentImageName}`, async () => {
-    await deleteImages([currentImageName], { refreshGrid: els.galleryDialog.open });
+    await deleteImages([currentImageName]);
   });
 });
 
 els.genDownload.addEventListener("click", downloadCurrent);
 els.genWorkflow.addEventListener("click", exportWorkflow);
 
-els.galleryDelete.addEventListener("click", () => setGalleryMode("delete"));
-els.galleryDownload.addEventListener("click", () => setGalleryMode("download"));
-els.galleryCancel.addEventListener("click", () => setGalleryMode(null));
-els.galleryConfirm.addEventListener("click", async () => {
-  const names = [...els.galleryGrid.querySelectorAll(".gallery-item.is-selected")]
+els.gallerySelectDelete.addEventListener("click", () => setGalleryMode("delete"));
+els.gallerySelectDownload.addEventListener("click", () => setGalleryMode("download"));
+els.galleryModeCancel.addEventListener("click", () => setGalleryMode(null));
+els.galleryModeConfirm.addEventListener("click", async () => {
+  const names = [...els.galleryMasonry.querySelectorAll(".gallery-item.is-selected")]
     .map((item) => item.dataset.name);
   if (!names.length) return;
 
   if (galleryMode === "delete") {
     askConfirm(`删除选中的 ${names.length} 张图？`, async () => {
       setGalleryMode(null);
-      await deleteImages(names, { refreshGrid: true });
+      await deleteImages(names);
     });
     return;
   }
@@ -1309,7 +1422,6 @@ els.confirmCancel.addEventListener("click", () => {
   confirmAction = null;
   els.confirmDialog.close();
 });
-els.galleryDialog.addEventListener("close", () => setGalleryMode(null));
 els.genFree.addEventListener("click", async () => {
   const pending = toast("正在让 ComfyUI 释放显存…", "info", true);
   try {
@@ -1880,19 +1992,25 @@ if (params.get("stageview") === "gallery") {
 }
 if (params.get("chatdemo") === "1") {
   setTimeout(() => {
-    chatMessages = [
+    const demoChat = currentChat() || newChatSession();
+    demoChat.messages = [
       { role: "user", content: "帮我安排一下今晚的时间：要画一张图、看半小时教材、还要早点睡。" },
       { role: "assistant", content: "按「先难后易、留缓冲」来排：\n1. 20:00-20:40 画图（趁脑子清醒，先定提示词和尺寸）\n2. 20:40-21:10 看教材（一次只读一章，做三行笔记）\n3. 21:10-21:30 收尾：图存好、笔记归档\n4. 21:30 后不再开新任务，22:30 前睡。\n如果画图超时，就砍掉教材的笔记，只划重点。" },
     ];
+    demoChat.title = "今晚时间怎么安排";
+    demoChat.updatedAt = Date.now();
+    saveChat();
     renderChat();
+    renderChatSidebar();
   }, 1300);
 }
 if (params.get("gallery") === "1") {
-  setTimeout(openGalleryDialog, 1400);
+  setTimeout(() => applyStageView("gallery"), 1400);
 }
 if (params.get("gallerydownload") === "1") {
   setTimeout(async () => {
-    await openGalleryDialog();
+    applyStageView("gallery");
+    await loadGalleryView();
     setGalleryMode("download");
   }, 1400);
 }
@@ -1915,7 +2033,8 @@ if (params.get("thumbtest") === "1") {
 }
 if (params.get("gallerydelete") === "1") {
   setTimeout(async () => {
-    await openGalleryDialog();
+    applyStageView("gallery");
+    await loadGalleryView();
     setGalleryMode("delete");
   }, 1400);
 }
@@ -1952,6 +2071,13 @@ initTheme();
 syncArtSize();
 syncArtScroll();
 startLoop();
+
+
+
+
+
+
+
 
 
 

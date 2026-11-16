@@ -167,7 +167,6 @@
                 <button class="btn btn--sm btn--danger" id="gen-delete" type="button">删除当前</button>
                 <button class="btn btn--sm" id="gen-download" type="button">下载当前</button>
                 <button class="btn btn--sm" id="gen-workflow" type="button">导出工作流</button>
-                <button class="btn btn--sm" id="gen-all" type="button">全部图片</button>
               </div>
               <div class="gen__progress" id="gen-progress" hidden><div class="gen__bar"><i></i></div></div>
               <p class="gen__status" id="gen-status">就绪。第一次会先启动 ComfyUI（约 1 分钟），并自动把 Ollama 模型请出显存。</p>
@@ -183,21 +182,34 @@
 
           <!-- 本地聊天 -->
           <div class="chat" id="chat-panel" hidden>
-            <div class="chat__bar">
-              <select class="gen__select" id="chat-model" title="模型"></select>
-              <button class="btn btn--sm" id="chat-models" type="button">模型清单</button>
-              <button class="btn btn--sm" id="chat-clear" type="button">清空</button>
-              <span class="chat__status" id="chat-status"></span>
+            <aside class="chat__side">
+              <button class="chat__new" id="chat-new" type="button">＋ 新增对话</button>
+              <div class="chat__list" id="chat-list"></div>
+            </aside>
+            <div class="chat__main">
+              <div class="chat__bar">
+                <select class="gen__select" id="chat-model" title="模型"></select>
+                <button class="btn btn--sm" id="chat-models" type="button">模型清单</button>
+                <button class="btn btn--sm" id="chat-clear" type="button">清空当前</button>
+                <span class="chat__status" id="chat-status"></span>
+              </div>
+              <div class="chat__log" id="chat-log"></div>
+              <form class="chat__form" id="chat-form">
+                <textarea id="chat-input" rows="2" placeholder="跟本地模型聊天…（Enter 发送，Shift+Enter 换行）"></textarea>
+                <button class="btn btn--primary" id="chat-send" type="submit">发送</button>
+              </form>
             </div>
-            <div class="chat__log" id="chat-log"></div>
-            <form class="chat__form" id="chat-form">
-              <textarea id="chat-input" rows="2" placeholder="跟本地模型聊天…（Enter 发送，Shift+Enter 换行）"></textarea>
-              <button class="btn btn--primary" id="chat-send" type="submit">发送</button>
-            </form>
           </div>
 
-          <!-- 画廊瀑布流 -->
+          <!-- 画廊瀑布流（多选删除 / 下载都在这里） -->
           <div class="gallery-view" id="gallery-view">
+            <div class="gallery-tools">
+              <button class="btn btn--sm btn--danger" id="gallery-select-delete" type="button">删除</button>
+              <button class="btn btn--sm" id="gallery-select-download" type="button">下载</button>
+              <button class="btn btn--sm btn--danger" id="gallery-mode-confirm" type="button" hidden>确定删除</button>
+              <button class="btn btn--sm" id="gallery-mode-cancel" type="button" hidden>取消</button>
+              <span class="gallery-tip" id="gallery-tip">点「删除」或「下载」后可以多选</span>
+            </div>
             <div class="gallery-masonry" id="gallery-masonry"></div>
           </div>
         </div>
@@ -249,20 +261,6 @@
     <div class="dialog__body" id="dlg-body"></div>
   </dialog>
 
-  <dialog class="dialog dialog--gallery" id="gallery-dialog" aria-labelledby="gallery-title">
-    <form method="dialog" class="dialog__head">
-      <h3 id="gallery-title">全部图片</h3>
-      <button class="dialog__close" value="close" aria-label="关闭">✕</button>
-    </form>
-    <div class="dialog__tools" id="gallery-tools">
-      <button class="btn btn--sm btn--danger" id="gallery-delete" type="button">删除</button>
-      <button class="btn btn--sm" id="gallery-download" type="button">下载</button>
-      <button class="btn btn--sm btn--danger" id="gallery-confirm" type="button" hidden>确定删除</button>
-      <button class="btn btn--sm" id="gallery-cancel" type="button" hidden>取消</button>
-      <span class="dialog__tip" id="gallery-tip">点「删除」后可以多选</span>
-    </div>
-    <div class="gallery-grid" id="gallery-grid"></div>
-  </dialog>
 
   <dialog class="dialog dialog--lightbox" id="lightbox-dialog" aria-labelledby="lightbox-title">
     <form method="dialog" class="dialog__head">
@@ -309,6 +307,7 @@
   <script src="/app.js"></script>
 </body>
 </html>
+
 
 
 
