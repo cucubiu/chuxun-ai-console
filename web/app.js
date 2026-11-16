@@ -71,6 +71,10 @@ const els = {
   chatForm: document.getElementById("chat-form"),
   chatInput: document.getElementById("chat-input"),
   chatSend: document.getElementById("chat-send"),
+  chatAttach: document.getElementById("chat-attach"),
+  chatFile: document.getElementById("chat-file"),
+  chatFileInput: document.getElementById("chat-file-input"),
+  chatRow: document.querySelector(".chat__row"),
   stageIcon: document.getElementById("stage-icon"),
   stageTitle: document.getElementById("stage-title"),
   stageSub: document.getElementById("stage-sub"),
@@ -409,6 +413,8 @@ let lightboxName = null;
 let chatSessions = [];
 let activeChatId = null;
 let chatBusy = false;
+let chatPending = [];
+const ATTACH_MAX = 6;
 const CHAT_KEY = "console-chat-sessions-v1";
 const CHAT_ACTIVE_KEY = "console-chat-active-v1";
 let prevDashWidth = null;
@@ -586,7 +592,14 @@ function newChatSession() {
 
 function saveChat() {
   try {
-    localStorage.setItem(CHAT_KEY, JSON.stringify(chatSessions.slice(-30)));
+    let payload = JSON.stringify(chatSessions.slice(-30));
+    if (payload.length > 3_500_000) {
+      for (const session of chatSessions) {
+        for (const message of session.messages.slice(0, -4)) delete message.formatted;
+      }
+      payload = JSON.stringify(chatSessions.slice(-30));
+    }
+    localStorage.setItem(CHAT_KEY, payload);
     localStorage.setItem(CHAT_ACTIVE_KEY, activeChatId || "");
   } catch {
     /* 存不下就算了 */
@@ -698,6 +711,110 @@ function deleteChatSession(id) {
   renderChatSidebar();
 }
 
+function escapeHtml(text) {
+  return String(text)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function renderInline(text) {
+  return escapeHtml(text)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/\*([^*]+)\*/g, "<em>$1</em>")
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+}
+
+function renderMarkdown(raw) {
+  let text = String(raw || "");
+  const codeBlocks = [];
+  text = text.replace(/```[^\n`]*\n?([\s\S]*?)```/g, (match, code) => {
+    codeBlocks.push(code.replace(/\n$/, ""));
+    return `\n\u0000CB${codeBlocks.length - 1}\u0000\n`;
+  });
+  if ((text.match(/```/g) || []).length % 2 === 1) text += "\n```";
+
+  const lines = text.split("\n");
+  const out = [];
+  let list = null;
+  let paragraph = [];
+
+  const flushParagraph = () => {
+    if (paragraph.length) {
+      out.push(`<p>${paragraph.map(renderInline).join("<br>")}</p>`);
+      paragraph = [];
+    }
+  };
+  const flushList = () => {
+    if (list) {
+      out.push(`</${list}>`);
+      list = null;
+    }
+  };
+
+  for (const line of lines) {
+    const code = line.match(/^\u0000CB(\d+)\u0000$/);
+    if (code) {
+      flushParagraph();
+      flushList();
+      out.push(`<pre><code>${escapeHtml(codeBlocks[Number(code[1])] || "")}</code></pre>`);
+      continue;
+    }
+    if (!line.trim()) {
+      flushParagraph();
+      flushList();
+      continue;
+    }
+    const heading = line.match(/^(#{1,4})\s+(.*)$/);
+    if (heading) {
+      flushParagraph();
+      flushList();
+      const level = heading[1].length;
+      out.push(`<h${level}>${renderInline(heading[2])}</h${level}>`);
+      continue;
+    }
+    if (/^\s*[-*+]\s+/.test(line)) {
+      flushParagraph();
+      if (list !== "ul") {
+        flushList();
+        out.push("<ul>");
+        list = "ul";
+      }
+      out.push(`<li>${renderInline(line.replace(/^\s*[-*+]\s+/, ""))}</li>`);
+      continue;
+    }
+    if (/^\s*\d+\.\s+/.test(line)) {
+      flushParagraph();
+      if (list !== "ol") {
+        flushList();
+        out.push("<ol>");
+        list = "ol";
+      }
+      out.push(`<li>${renderInline(line.replace(/^\s*\d+\.\s+/, ""))}</li>`);
+      continue;
+    }
+    if (/^>\s?/.test(line)) {
+      flushParagraph();
+      flushList();
+      out.push(`<blockquote>${renderInline(line.replace(/^>\s?/, ""))}</blockquote>`);
+      continue;
+    }
+    if (/^\s*(---|\*\*\*|___)\s*$/.test(line)) {
+      flushParagraph();
+      flushList();
+      out.push("<hr>");
+      continue;
+    }
+    paragraph.push(line);
+  }
+  flushParagraph();
+  flushList();
+  return out.join("");
+}
+
 function renderChat() {
   const chat = currentChat();
   const messages = chat ? chat.messages : [];
@@ -711,8 +828,32 @@ function renderChat() {
   }
   for (const message of messages) {
     const bubble = document.createElement("div");
-    bubble.className = `chat__msg chat__msg--${message.role}`;
-    bubble.textContent = message.content;
+    bubble.className = `chat__msg chat__msg--${message.role}`
+      + (message.streaming ? " is-streaming" : "");
+    if (message.role === "assistant") {
+      bubble.innerHTML = renderMarkdown(message.content || "");
+    } else {
+      if (Array.isArray(message.attachments) && message.attachments.length) {
+        const tray = document.createElement("div");
+        tray.className = "chat__msg-attach";
+        for (const attachment of message.attachments) {
+          const chip = document.createElement("span");
+          chip.className = "chat__chip";
+          const name = document.createElement("span");
+          name.className = "chat__chip-name";
+          name.textContent = attachment.name;
+          const size = document.createElement("span");
+          size.className = "chat__chip-size";
+          size.textContent = formatSize(attachment.size || 0);
+          chip.append(name, size);
+          tray.append(chip);
+        }
+        bubble.append(tray);
+      }
+      const body = document.createElement("div");
+      body.textContent = message.display || message.content;
+      bubble.append(body);
+    }
     els.chatLog.append(bubble);
   }
   els.chatLog.scrollTop = els.chatLog.scrollHeight;
@@ -739,15 +880,105 @@ async function ensureChatModels() {
   }
 }
 
+function formatSize(bytes) {
+  const size = Number(bytes) || 0;
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 ** 2) return `${(size / 1024).toFixed(1)} KB`;
+  return `${(size / 1024 ** 2).toFixed(1)} MB`;
+}
+
+async function readAttachment(file) {
+  if (file.type.startsWith("image/")) {
+    if (file.size > 8 * 1024 ** 2) throw new Error("图片最大 8MB");
+    return { name: file.name, size: file.size, kind: "image", data: await downscaleImage(file) };
+  }
+  const textLike = file.type.startsWith("text/")
+    || file.type === "application/json"
+    || /\.(txt|md|markdown|json|csv|log|py|js|ts|tsx|html|css|xml|yml|yaml|ini|bat|ps1|sh)$/i.test(file.name);
+  if (!textLike) throw new Error("只支持图片和文本文件");
+  if (file.size > 2 * 1024 ** 2) throw new Error("文本文件最大 2MB");
+  const text = await file.text();
+  return { name: file.name, size: file.size, kind: "text", content: text.slice(0, 20000) };
+}
+
+async function addFiles(fileList) {
+  const files = [...fileList];
+  if (!files.length) return;
+  for (const file of files) {
+    if (chatPending.length >= ATTACH_MAX) {
+      toast(`最多 ${ATTACH_MAX} 个附件`, "error");
+      break;
+    }
+    try {
+      chatPending.push(await readAttachment(file));
+    } catch (error) {
+      toast(`${file.name}：${error.message}`, "error");
+    }
+  }
+  renderAttachments();
+}
+
+function renderAttachments() {
+  els.chatAttach.innerHTML = "";
+  els.chatAttach.hidden = !chatPending.length;
+  chatPending.forEach((attachment, index) => {
+    const chip = document.createElement("span");
+    chip.className = "chat__chip";
+
+    const name = document.createElement("span");
+    name.className = "chat__chip-name";
+    name.textContent = attachment.name;
+    name.title = attachment.name;
+
+    const size = document.createElement("span");
+    size.className = "chat__chip-size";
+    size.textContent = formatSize(attachment.size);
+
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "chat__chip-x";
+    remove.textContent = "×";
+    remove.title = "移除";
+    remove.addEventListener("click", () => {
+      chatPending.splice(index, 1);
+      renderAttachments();
+    });
+
+    chip.append(name, size, remove);
+    els.chatAttach.append(chip);
+  });
+}
+
 async function sendChat() {
   if (chatBusy) return;
   const text = els.chatInput.value.trim();
-  if (!text) return;
+  if (!text && !chatPending.length) return;
 
   const chat = currentChat() || newChatSession();
-  chat.messages.push({ role: "user", content: text });
+  const attachmentsMeta = chatPending.map(({ name, size, kind }) => ({ name, size, kind }));
+  const payloadAttachments = chatPending;
+
+  const userMessage = {
+    role: "user",
+    content: text,
+    display: text,
+    attachments: attachmentsMeta,
+    formatted: null,
+  };
+  chat.messages.push(userMessage);
   chat.updatedAt = Date.now();
   chat.title = titleFor(chat.messages);
+
+  const apiMessages = chat.messages.map((message) => ({
+    role: message.role,
+    content: message.formatted || message.content,
+    ...(message === userMessage && payloadAttachments.length
+      ? { attachments: payloadAttachments }
+      : {}),
+  }));
+
+  chatPending = [];
+  renderAttachments();
   els.chatInput.value = "";
   saveChat();
   renderChat();
@@ -755,31 +986,60 @@ async function sendChat() {
 
   chatBusy = true;
   els.chatSend.disabled = true;
+  els.chatFile.disabled = true;
   els.chatStatus.textContent = "思考中…";
   const started = Date.now();
-  const tick = setInterval(() => {
-    els.chatStatus.textContent = `思考中… ${Math.round((Date.now() - started) / 1000)}s`;
-  }, 1000);
 
+  const assistant = { role: "assistant", content: "", streaming: true };
   try {
-    const result = await postJson("/api/chat", {
+    const start = await postJson("/api/chat/stream", {
       model: els.chatModel.value || "qwen3.5:9b",
-      messages: chat.messages,
+      messages: apiMessages,
     });
-    if (!result.ok) throw new Error(result.message || "模型没有回复");
-    chat.messages.push({ role: "assistant", content: result.reply });
+    if (!start.ok) throw new Error(start.message || "提交失败");
+
+    chat.messages.push(assistant);
+    renderChat();
+
+    for (;;) {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const response = await fetch(`/api/chat/status?id=${encodeURIComponent(start.id)}`,
+        { cache: "no-store" });
+      const data = await response.json();
+      if (!data.ok) throw new Error(data.message || "状态查询失败");
+      const job = data.job;
+
+      assistant.content = job.text || "";
+      if (job.user_content) userMessage.formatted = job.user_content;
+      els.chatStatus.textContent = `生成中… ${Math.round((Date.now() - started) / 1000)}s`;
+      renderChat();
+
+      if (job.state === "done") {
+        assistant.streaming = false;
+        if (!assistant.content.trim()) assistant.content = "（模型没有输出）";
+        assistant.formatted = assistant.content;
+        els.chatStatus.textContent = `${job.elapsed}s · ${job.model}`;
+        break;
+      }
+      if (job.state === "error") throw new Error(job.message || "生成失败");
+    }
+  } catch (error) {
+    if (assistant && !assistant.content) {
+      chat.messages = chat.messages.filter((message) => message !== assistant);
+    } else {
+      assistant.streaming = false;
+    }
+    els.chatStatus.textContent = "出错了";
+    toast(`聊天失败：${error.message}`, "error");
+  } finally {
+    for (const message of chat.messages) delete message.streaming;
     chat.updatedAt = Date.now();
     saveChat();
     renderChat();
     renderChatSidebar();
-    els.chatStatus.textContent = `${result.elapsed}s · ${result.model}`;
-  } catch (error) {
-    els.chatStatus.textContent = "出错了";
-    toast(`聊天失败：${error.message}`, "error");
-  } finally {
-    clearInterval(tick);
     chatBusy = false;
     els.chatSend.disabled = false;
+    els.chatFile.disabled = false;
   }
 }
 
@@ -1339,6 +1599,31 @@ els.genSeedRandom.addEventListener("click", () => {
 els.genReverse.addEventListener("click", () => els.genFile.click());
 els.genFile.addEventListener("change", () => reverseFromFile(els.genFile.files[0]));
 
+els.chatFile.addEventListener("click", () => els.chatFileInput.click());
+els.chatFileInput.addEventListener("change", () => {
+  addFiles(els.chatFileInput.files);
+  els.chatFileInput.value = "";
+});
+
+for (const dragType of ["dragenter", "dragover"]) {
+  els.chatPanel.addEventListener(dragType, (event) => {
+    event.preventDefault();
+    els.chatPanel.classList.add("drag-over");
+  });
+}
+els.chatPanel.addEventListener("dragleave", (event) => {
+  if (!els.chatPanel.contains(event.relatedTarget)) {
+    els.chatPanel.classList.remove("drag-over");
+  }
+});
+els.chatPanel.addEventListener("drop", (event) => {
+  event.preventDefault();
+  els.chatPanel.classList.remove("drag-over");
+  addFiles(event.dataTransfer.files);
+});
+document.addEventListener("dragover", (event) => event.preventDefault());
+document.addEventListener("drop", (event) => event.preventDefault());
+
 els.chatForm.addEventListener("submit", (event) => {
   event.preventDefault();
   sendChat();
@@ -1365,6 +1650,8 @@ els.chatClear.addEventListener("click", () => {
 });
 els.chatNew.addEventListener("click", () => {
   newChatSession();
+  chatPending = [];
+  renderAttachments();
   renderChat();
   renderChatSidebar();
   els.chatInput.focus();
@@ -1990,6 +2277,32 @@ if (params.get("ctx")) {
 if (params.get("stageview") === "gallery") {
   setTimeout(() => applyStageView("gallery"), 1100);
 }
+if (params.get("chatfiles") === "1") {
+  setTimeout(() => {
+    chatPending = [
+      { name: "作品集封面草图_v3_最终确认版_请勿修改.txt", size: 12345, kind: "text" },
+      { name: "console-sdxl_00002_.png", size: 4010140, kind: "image" },
+    ];
+    renderAttachments();
+  }, 1200);
+}
+if (params.get("chatdrag") === "1") {
+  setTimeout(() => els.chatPanel.classList.add("drag-over"), 1400);
+}
+if (params.get("chatmd") === "1") {
+  setTimeout(() => {
+    const demo = currentChat() || newChatSession();
+    demo.messages = [
+      { role: "user", content: "给我一段 Markdown 演示" },
+      { role: "assistant", content: "好的，下面是一个示例：\n\n## 周末计划\n\n- **周六上午**：补完速写作业\n- **周六下午**：画作品集封面\n- **周日**：休息 + 整理素材\n\n要点：\n\n1. 先定构图\n2. 再铺大色\n3. 最后抠细节\n\n```js\nconst plan = [\"速写\", \"封面\", \"休息\"];\nconsole.log(plan.join(\" → \"));\n```\n\n> 如果时间不够，砍掉休息前的整理。\n\n参考：[ComfyUI](https://github.com/comfyanonymous/ComfyUI)" },
+    ];
+    demo.title = "Markdown 演示";
+    demo.updatedAt = Date.now();
+    saveChat();
+    renderChat();
+    renderChatSidebar();
+  }, 1300);
+}
 if (params.get("chatnew") === "1") {
   setTimeout(() => els.chatNew.click(), 1700);
 }
@@ -2074,6 +2387,10 @@ initTheme();
 syncArtSize();
 syncArtScroll();
 startLoop();
+
+
+
+
 
 
 
