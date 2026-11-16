@@ -471,6 +471,27 @@ def gallery(limit: int = 12) -> list[dict]:
     return out
 
 
+
+def delete_images(names: list[str]) -> dict:
+    """删除 output 目录里的图（只接受该目录下的图片文件名）。"""
+    deleted, failed = [], []
+    for name in names:
+        path = resolve_image(name)
+        if not path or path.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
+            failed.append(name)
+            continue
+        try:
+            path.unlink()
+            deleted.append(name)
+        except OSError:
+            failed.append(name)
+    if not deleted:
+        return {"ok": False, "message": "没有删掉任何文件", "deleted": [], "failed": failed}
+    message = f"已删除 {len(deleted)} 张图"
+    if failed:
+        message += f"，{len(failed)} 张失败"
+    return {"ok": True, "message": message, "deleted": deleted, "failed": failed}
+
 def resolve_image(name: str) -> Path | None:
     """只允许 output 目录下的文件，防目录穿越。"""
     if not name or "/" in name or "\\" in name or ".." in name:
@@ -481,6 +502,7 @@ def resolve_image(name: str) -> Path | None:
     except ValueError:
         return None
     return path if path.is_file() else None
+
 
 
 

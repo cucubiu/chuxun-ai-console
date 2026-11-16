@@ -2001,3 +2001,87 @@ body[data-art="on"] .art-hint { opacity: 1; }
 }
 
 .gallery-grid img:hover { border-color: var(--accent); }
+
+/* 删除按钮与多选删除 */
+.btn--danger {
+  border-color: rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.08);
+  color: var(--down);
+}
+
+.btn--danger:hover {
+  border-color: rgba(239, 68, 68, 0.8);
+  background: rgba(239, 68, 68, 0.16);
+  color: var(--down);
+}
+
+.dialog__tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 0 10px;
+}
+
+.dialog__tip { font-size: 11px; color: var(--text-mute); }
+
+.gallery-item {
+  position: relative;
+  display: block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  line-height: 0;
+}
+
+.gallery-item img {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.gallery-item:hover img { border-color: var(--accent); }
+
+.gallery-item__check {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 20px;
+  height: 20px;
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.25);
+  display: none;
+}
+
+.gallery-grid.is-deleting .gallery-item__check { display: block; }
+.gallery-grid.is-deleting .gallery-item img { opacity: 0.82; }
+
+.gallery-item.is-selected img {
+  opacity: 1;
+  border-color: var(--down);
+  box-shadow: 0 0 0 2px var(--down);
+}
+
+.gallery-item.is-selected .gallery-item__check {
+  background: var(--down);
+  border-color: var(--down);
+}
+
+.gallery-item.is-selected .gallery-item__check::after {
+  content: "✓";
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-size: 12px;
+  line-height: 1;
+}
+
+/* hidden 属性要压过 .btn/.stage 等 display 规则 */
+[hidden] { display: none !important; }
+
+.btn:disabled { opacity: 0.5; cursor: default; }

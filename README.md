@@ -41,10 +41,10 @@ ComfyUI 卡片默认打开的是控制台自己的生图面板，右上角可切
 - **提交后自动**：先卸载 Ollama 模型 → 启动 ComfyUI（若没开）→ 提交工作流 → 轮询进度（ComfyUI `/queue` 报排队位置）→ 出图
 - **刷新页面也能接上**：正在跑的任务通过 `/api/image/active` 重新挂到面板，进度条和秒数继续走
 - **画廊**：面板底部 12 张缩略图，「全部图片」弹层里是 output 目录最近 60 张，点图直接切主视图
-- **释放显存**按钮：手动让 ComfyUI 吐缓存（准备切回 9B 聊天/变声时用）
+- **删除**：面板上「删除当前」删掉正在看的那张（带确认）；「全部图片」里进删除模式可多选后一次删
 - 引擎参数沿用工作台验证过的：Z-Image 8 步 / SDXL 24 步；高清修复做潜空间放大，上限 1536×1536（gfx1030 超了会原生崩）
 
-接口：`POST /api/image/generate`、`GET /api/image/status?id=`、`GET /api/image/active`、`POST /api/image/describe`、`POST /api/image/free`、`GET /api/gallery`、`GET /api/image/file?name=`
+接口：`POST /api/image/generate`、`GET /api/image/status?id=`、`GET /api/image/active`、`POST /api/image/describe`、`POST /api/image/free`、`POST /api/image/delete`、`GET /api/gallery`、`GET /api/image/file?name=`
 
 实测（RX 6800 XT）：
 - Z-Image 1024²：**92~105 秒**（含模型加载）
@@ -191,6 +191,7 @@ console/
 - P1 的「加载」对 ComfyUI 只保证进程起来，具体模型的加载仍由第一次出图触发
 - VCClient 没有卸载接口，卸载 = 结束进程（会中断正在用的变声）
 - 受保护进程读不到名字和图标，用占位图 + pid 显示
+
 
 
 

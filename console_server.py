@@ -413,6 +413,12 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 self._json(imagegen.describe(image))
             elif path == "/api/image/free":
                 self._json(imagegen.free_vram())
+            elif path == "/api/image/delete":
+                names = payload.get("names") or []
+                if not isinstance(names, list):
+                    self._error(HTTPStatus.BAD_REQUEST, "names 必须是数组")
+                    return
+                self._json(imagegen.delete_images([str(n) for n in names]))
             elif path == "/api/unload":
                 keys = payload.get("keys") or []
                 if not isinstance(keys, list):
@@ -525,6 +531,7 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
 
 
 
