@@ -337,6 +337,8 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             elif path == "/api/image/status":
                 query = parse_qs(urlparse(self.path).query)
                 self._json(imagegen.status((query.get("id") or [""])[0]))
+            elif path == "/api/image/translate/models":
+                self._json(imagegen.translate_models())
             elif path == "/api/chat/status":
                 query = parse_qs(urlparse(self.path).query)
                 self._json(chat.status((query.get("id") or [""])[0]))
@@ -433,7 +435,8 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             elif path == "/api/bot/warm":
                 self._json(bot.warm())
             elif path == "/api/image/translate":
-                self._json(imagegen.translate(payload.get("prompt") or ""))
+                self._json(imagegen.translate(payload.get("prompt") or "", payload.get("model") or None))
+
             elif path == "/api/image/workflow":
                 self._json(imagegen.build_workflow(payload))
             elif path == "/api/image/zip":
@@ -565,6 +568,8 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
 
 
 

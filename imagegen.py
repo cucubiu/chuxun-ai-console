@@ -375,8 +375,6 @@ def start(payload: dict) -> dict:
     prompt = (payload.get("prompt") or "").strip()
     if not prompt:
         return {"ok": False, "message": "提示词不能为空"}
-    if not any("a" <= ch.lower() <= "z" for ch in prompt):
-        return {"ok": False, "message": "提示词请用英文（中文可以先描述给我，我帮你翻）"}
 
     try:
         width = int(payload.get("width") or 1024)
@@ -653,8 +651,39 @@ def _ollama_json(path: str, payload: dict | None = None, timeout: float = 90) ->
         raise RuntimeError(f"Ollama HTTP {exc.code} {detail}") from exc
 
 
-def _translate_model() -> str | None:
-    """优先用已加载的 qwen，其次 4b（快、省显存），再其次 9b。"""
+def translate_models() -> dict:
+    """给 UI 的翻译模型下拉：本机 Ollama 里可对话的模型，已加载的排前面。"""
+    try:
+        payload = _ollama_json("/api/tags", timeout=5)
+    except (OSError, ValueError, RuntimeError, urllib.error.URLError) as exc:
+        return {"ok": False, "models": [], "message": f"读不到 Ollama 模型：{exc}"}
+    try:
+        loaded = {m.get("name") for m in (_ollama_json("/api/ps", timeout=3).get("models") or [])}
+    except (OSError, ValueError, RuntimeError, urllib.error.URLError):
+        loaded = set()
+
+    models = []
+    for item in payload.get("models") or []:
+        name = item.get("name") or ""
+        if not name:
+            continue
+        lowered = name.lower()
+        if "embed" in lowered or lowered.startswith(("bge", "nomic", "mxbai", "snowflake")):
+            continue
+        models.append({
+            "name": name,
+            "size": item.get("size", 0),
+            "loaded": name in loaded,
+            "family": ((item.get("details") or {}).get("family") or ""),
+        })
+    models.sort(key=lambda m: (not m["loaded"], m["size"]))
+    return {"ok": True, "models": models}
+
+
+def _translate_model(preferred: str | None = None) -> str | None:
+    """优先用调用方选的模型，其次已加载的 qwen，再其次 4b/9b。"""
+    if preferred:
+        return preferred
     try:
         loaded = [m.get("name") for m in (_ollama_json("/api/ps", timeout=3).get("models") or [])]
         for name in loaded:
@@ -672,14 +701,14 @@ def _translate_model() -> str | None:
     return next((name for name in tags if name and "qwen" in name), None)
 
 
-def translate(prompt: str) -> dict:
-    """中→英（可选能力）：依赖本机 Ollama 里的 qwen 模型；没有就明确告诉用户。"""
+def translate(prompt: str, model: str | None = None) -> dict:
+    """中→英（可选能力）：依赖本机 Ollama 的对话模型；没有就明确告诉用户。"""
     text = (prompt or "").strip()
     if not text:
         return {"ok": False, "message": "提示词为空"}
-    model = _translate_model()
+    model = _translate_model(model)
     if not model:
-        return {"ok": False, "message": "本机没有可用的翻译模型（需要 Ollama 的 qwen），请手动翻译成英文"}
+        return {"ok": False, "message": "本机没有可用的翻译模型（需要 Ollama 的对话模型），请手动翻译成英文"}
     payload = {
         "model": model,
         "stream": False,
@@ -696,3 +725,4 @@ def translate(prompt: str) -> dict:
     if not result:
         return {"ok": False, "message": "翻译模型没有输出"}
     return {"ok": True, "prompt": result, "model": model}
+

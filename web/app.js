@@ -53,6 +53,9 @@ const els = {
   genSeedRandom: document.getElementById("gen-seed-random"),
   genReverse: document.getElementById("gen-reverse"),
   genTranslate: document.getElementById("gen-translate"),
+  genTranslateOn: document.getElementById("gen-translate-on"),
+  genTranslateModel: document.getElementById("gen-translate-model"),
+  genTranslateHint: document.getElementById("gen-translate-hint"),
   genFile: document.getElementById("gen-file"),
   genDelete: document.getElementById("gen-delete"),
   genDownload: document.getElementById("gen-download"),
@@ -1415,15 +1418,61 @@ function currentGenParams() {
   };
 }
 
+let translateModels = [];
+const TRANSLATE_MODEL_KEY = "console-translate-model-v1";
+
+async function loadTranslateModels() {
+  try {
+    const response = await fetch("/api/image/translate/models", { cache: "no-store" });
+    const data = await response.json();
+    translateModels = data.models || [];
+  } catch {
+    translateModels = [];
+  }
+  els.genTranslateModel.innerHTML = "";
+  if (!translateModels.length) {
+    const option = document.createElement("option");
+    option.value = "";
+    option.textContent = "无可用模型";
+    els.genTranslateModel.append(option);
+    els.genTranslateModel.disabled = true;
+    els.genTranslateHint.textContent = "本机没有翻译模型；不勾选也能直接生成";
+    return;
+  }
+  els.genTranslateModel.disabled = false;
+  for (const model of translateModels) {
+    const option = document.createElement("option");
+    option.value = model.name;
+    const size = (model.size / 1024 ** 3).toFixed(1);
+    option.textContent = `${model.name}${model.loaded ? "（已加载）" : ""} ${size}G`;
+    els.genTranslateModel.append(option);
+  }
+  const saved = localStorage.getItem(TRANSLATE_MODEL_KEY);
+  const pick = translateModels.find((m) => m.name === saved)
+    || translateModels.find((m) => m.loaded)
+    || translateModels[0];
+  if (pick) els.genTranslateModel.value = pick.name;
+  els.genTranslateHint.textContent = pick ? "勾选后中文先翻成英文" : "没有可用模型";
+}
+
 async function translateToEnglish({ silent = false } = {}) {
   const text = els.genPrompt.value.trim();
   if (!text) {
     if (!silent) showNotice("先写提示词", "error");
     return null;
   }
-  setGenStatus("翻译中…（需要本机 Ollama 模型）");
+  if (!els.genTranslateModel.value) {
+    const message = "本机没有可用的翻译模型，请手动翻译成英文";
+    setGenStatus(message, true);
+    if (!silent) showNotice(message, "error");
+    return null;
+  }
+  setGenStatus("翻译中…（本机模型）");
   try {
-    const result = await postJson("/api/image/translate", { prompt: text });
+    const result = await postJson("/api/image/translate", {
+      prompt: text,
+      model: els.genTranslateModel.value,
+    });
     if (!result.ok) {
       setGenStatus(result.message, true);
       if (!silent) showNotice(result.message, "error");
@@ -1449,11 +1498,12 @@ async function startGeneration() {
     return;
   }
 
-  if (!/[A-Za-z]/.test(prompt)) {
+  const needsTranslate = els.genTranslateOn.checked && /[\u4e00-\u9fff]/.test(prompt);
+  if (needsTranslate) {
     genBusy = true;
     els.genRun.disabled = true;
     els.genProgress.hidden = false;
-    setGenStatus("中文提示词，先自动翻译成英文…");
+    setGenStatus("中转英：正在把中文翻成英文…");
     const translated = await translateToEnglish({ silent: true });
     if (!translated) {
       genBusy = false;
@@ -1630,6 +1680,7 @@ function switchStage(key, starting = false) {
   els.botTabs.hidden = !isAstrbot;
   if (isComfy) {
     applyStageView("gen");
+    loadTranslateModels();
     loadGallery();
     attachActiveJob();
   } else if (isOllama) {
@@ -1831,6 +1882,12 @@ els.genSeedRandom.addEventListener("click", () => {
 });
 els.genReverse.addEventListener("click", () => els.genFile.click());
 els.genTranslate.addEventListener("click", () => translateToEnglish());
+els.genTranslateOn.addEventListener("change", () => {
+  localStorage.setItem("console-translate-on", els.genTranslateOn.checked ? "1" : "0");
+});
+els.genTranslateModel.addEventListener("change", () => {
+  localStorage.setItem(TRANSLATE_MODEL_KEY, els.genTranslateModel.value);
+});
 els.genFile.addEventListener("change", () => reverseFromFile(els.genFile.files[0]));
 
 els.chatFile.addEventListener("click", () => els.chatFileInput.click());
@@ -2629,11 +2686,14 @@ if (params.get("scroll")) {
   }, 800);
 }
 
+els.genTranslateOn.checked = localStorage.getItem("console-translate-on") === "1";
 loadChat();
 initTheme();
 syncArtSize();
 syncArtScroll();
 startLoop();
+
+
 
 
 

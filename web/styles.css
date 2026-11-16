@@ -2751,3 +2751,25 @@ body[data-art="on"] .art-hint { opacity: 1; }
 .section__action { margin-left: auto; }
 
 .app[data-mode="mini"] .rings { top: 92px; }
+
+/* 提示词翻译选项 */
+.gen__label-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.gen__translate {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font-size: 11px;
+}
+
+.gen__colon { color: var(--text-mute); }
+
+.gen__hint { color: var(--text-mute); font-size: 10.5px; }
+
+.gen__translate select:disabled { opacity: 0.55; }
