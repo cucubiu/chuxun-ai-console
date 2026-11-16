@@ -63,6 +63,20 @@ def _wait_port(port: int, seconds: float) -> bool:
     return _port_open(port)
 
 
+
+COMFY_PORT = 8188
+
+
+def _comfy_free_vram() -> None:
+    """准备加载 Ollama 模型前，先让 ComfyUI 吐显存，避免 16GB 撞爆。"""
+    if not _port_open(COMFY_PORT):
+        return
+    try:
+        _request(COMFY_PORT, "/free", "POST",
+                 {"unload_models": True, "free_memory": True}, timeout=30)
+        time.sleep(1.0)
+    except (OSError, urllib.error.URLError):
+        pass
 # ---------------------------------------------------------------- Ollama
 def ollama_models(port: int | None = None) -> list[dict]:
     port = port or config.OLLAMA_PORT
@@ -216,6 +230,9 @@ def load_service(key: str) -> dict:
     if not service:
         return {"ok": False, "message": f"未知服务 {key}"}
 
+    if key in ("ollama", "workbench", "astrbot"):
+        _comfy_free_vram()
+
     if key == "ollama":
         return ollama_warm(config.OLLAMA_DEFAULT_MODEL)
 
@@ -340,3 +357,4 @@ def service_usage(service: dict, vram_map: dict[int, int],
         "models": claimed,
         "loaded": bool(vram_bytes),
     }
+

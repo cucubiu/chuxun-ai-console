@@ -35,6 +35,15 @@ const els = {
   genEmpty: document.getElementById("gen-empty"),
   genImage: document.getElementById("gen-image"),
   genGallery: document.getElementById("gen-gallery"),
+  genSeed: document.getElementById("gen-seed"),
+  genSeedRandom: document.getElementById("gen-seed-random"),
+  genReverse: document.getElementById("gen-reverse"),
+  genFile: document.getElementById("gen-file"),
+  genAll: document.getElementById("gen-all"),
+  genFree: document.getElementById("gen-free"),
+  genProgress: document.getElementById("gen-progress"),
+  galleryDialog: document.getElementById("gallery-dialog"),
+  galleryGrid: document.getElementById("gallery-grid"),
   stageIcon: document.getElementById("stage-icon"),
   stageTitle: document.getElementById("stage-title"),
   stageSub: document.getElementById("stage-sub"),
@@ -543,6 +552,23 @@ function showGenerated(url) {
   els.genImage.src = `${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`;
 }
 
+async function attachActiveJob() {
+  if (genBusy) return;
+  try {
+    const response = await fetch("/api/image/active", { cache: "no-store" });
+    const data = await response.json();
+    if (!data.job || !data.job.id) return;
+    genJobId = data.job.id;
+    genBusy = true;
+    els.genRun.disabled = true;
+    els.genProgress.hidden = false;
+    setGenStatus(data.job.message || "生成中…");
+    pollGeneration();
+  } catch {
+    /* 没有正在跑的任务 */
+  }
+}
+
 async function loadGallery() {
   try {
     const response = await fetch("/api/gallery?limit=12", { cache: "no-store" });
@@ -574,6 +600,7 @@ function currentGenParams() {
     height: Number(size?.dataset.h || 1024),
     engine: els.genEngine.value,
     hires: els.genHires.checked,
+    seed: els.genSeed.value ? Number(els.genSeed.value) : 0,
   };
 }
 
@@ -587,6 +614,7 @@ async function startGeneration() {
   }
   genBusy = true;
   els.genRun.disabled = true;
+  els.genProgress.hidden = false;
   setGenStatus("提交中…");
   try {
     const result = await postJson("/api/image/generate", params);
@@ -597,6 +625,7 @@ async function startGeneration() {
     setGenStatus(`提交失败：${error.message}`, true);
     genBusy = false;
     els.genRun.disabled = false;
+    els.genProgress.hidden = true;
   }
 }
 
@@ -613,6 +642,7 @@ async function pollGeneration() {
       genJobId = null;
       genBusy = false;
       els.genRun.disabled = false;
+      els.genProgress.hidden = true;
       if (job.url) showGenerated(job.url);
       toast(job.message || "出图完成", "ok");
       loadGallery();
@@ -625,6 +655,7 @@ async function pollGeneration() {
       els.genRun.disabled = false;
       setGenStatus(job.message || "生成失败", true);
       toast(job.message || "生成失败", "error");
+      els.genProgress.hidden = true;
       return;
     }
     setTimeout(pollGeneration, 1500);
@@ -632,7 +663,79 @@ async function pollGeneration() {
     genJobId = null;
     genBusy = false;
     els.genRun.disabled = false;
+    els.genProgress.hidden = true;
     setGenStatus(`查询失败：${error.message}`, true);
+  }
+}
+
+/* 反推提示词：本地缩到 1024 再交给视觉模型 */
+function downscaleImage(file) {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    const url = URL.createObjectURL(file);
+    image.onload = () => {
+      const max = 1024;
+      const scale = Math.min(1, max / Math.max(image.width, image.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(image.width * scale);
+      canvas.height = Math.round(image.height * scale);
+      canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      resolve(canvas.toDataURL("image/jpeg", 0.85));
+    };
+    image.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("这张图读不出来"));
+    };
+    image.src = url;
+  });
+}
+
+async function reverseFromFile(file) {
+  if (!file) return;
+  els.genReverse.disabled = true;
+  try {
+    setGenStatus("正在压缩图片…");
+    const dataUrl = await downscaleImage(file);
+    setGenStatus("视觉模型看图并写提示词（会先让 ComfyUI 让出显存，约 20~60 秒）…");
+    const result = await postJson("/api/image/describe", { image: dataUrl });
+    if (!result.ok) throw new Error(result.message || "反推失败");
+    els.genPrompt.value = result.prompt;
+    setGenStatus(`反推完成（${result.model || "视觉模型"}），可以直接点生成`);
+    toast("提示词已填回", "ok");
+  } catch (error) {
+    setGenStatus(`反推失败：${error.message}`, true);
+    toast(`反推失败：${error.message}`, "error");
+  } finally {
+    els.genReverse.disabled = false;
+    els.genFile.value = "";
+  }
+}
+
+async function openGalleryDialog() {
+  if (!els.galleryDialog.open) els.galleryDialog.showModal();
+  els.galleryGrid.innerHTML = '<p class="dialog__loading">读取中…</p>';
+  try {
+    const response = await fetch("/api/gallery?limit=60", { cache: "no-store" });
+    const data = await response.json();
+    els.galleryGrid.innerHTML = "";
+    for (const item of data.images || []) {
+      const image = document.createElement("img");
+      image.src = item.url;
+      image.alt = item.name;
+      image.title = item.name;
+      image.loading = "lazy";
+      image.addEventListener("click", () => {
+        showGenerated(item.url);
+        els.galleryDialog.close();
+      });
+      els.galleryGrid.append(image);
+    }
+    if (!(data.images || []).length) {
+      els.galleryGrid.innerHTML = '<p class="procs__empty">output 目录里还没有图</p>';
+    }
+  } catch (error) {
+    els.galleryGrid.innerHTML = `<p class="dialog__error">读取失败：${error.message}</p>`;
   }
 }
 
@@ -649,6 +752,7 @@ function switchStage(key, starting = false) {
   if (isComfy) {
     applyStageView("gen");
     loadGallery();
+    attachActiveJob();
   } else {
     delete els.stage.dataset.view;
   }
@@ -810,6 +914,24 @@ els.genSize.addEventListener("click", (event) => {
   for (const item of els.genSize.children) item.classList.toggle("is-active", item === chip);
 });
 els.genRun.addEventListener("click", startGeneration);
+els.genSeedRandom.addEventListener("click", () => {
+  els.genSeed.value = String(Math.floor(Math.random() * 2147483647));
+});
+els.genReverse.addEventListener("click", () => els.genFile.click());
+els.genFile.addEventListener("change", () => reverseFromFile(els.genFile.files[0]));
+els.genAll.addEventListener("click", openGalleryDialog);
+els.genFree.addEventListener("click", async () => {
+  const pending = toast("正在让 ComfyUI 释放显存…", "info", true);
+  try {
+    const result = await postJson("/api/image/free");
+    toast(result.message, result.ok ? "ok" : "error");
+  } catch (error) {
+    toast(`释放失败：${error.message}`, "error");
+  } finally {
+    pending.remove();
+    refresh();
+  }
+});
 els.stageFocus.addEventListener("click", toggleFocus);
 els.stageLoad.addEventListener("click", loadStagedService);
 els.stageReload.addEventListener("click", reloadStage);
@@ -1363,6 +1485,9 @@ if (params.get("open") === "ollama") {
 if (params.get("ctx")) {
   setTimeout(() => openContextMenu(params.get("ctx"), 860, 150), 1100);
 }
+if (params.get("gallery") === "1") {
+  setTimeout(openGalleryDialog, 1400);
+}
 if (params.get("focus") === "1") {
   setTimeout(toggleFocus, 900);
 }
@@ -1392,6 +1517,10 @@ initTheme();
 syncArtSize();
 syncArtScroll();
 startLoop();
+
+
+
+
 
 
 

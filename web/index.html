@@ -156,6 +156,16 @@
                 </select>
                 <button class="btn btn--primary" id="gen-run" type="button">生成</button>
               </div>
+              <div class="gen__row">
+                <span class="gen__label">种子</span>
+                <input class="gen__seed" id="gen-seed" type="number" min="0" max="2147483647" placeholder="留空 = 随机">
+                <button class="chip" id="gen-seed-random" type="button">随机</button>
+                <button class="btn btn--sm" id="gen-reverse" type="button">反推提示词</button>
+                <input type="file" id="gen-file" accept="image/*" hidden>
+                <button class="btn btn--sm" id="gen-free" type="button" title="切回 9B 聊天/变声前点一下">释放显存</button>
+                <button class="btn btn--sm" id="gen-all" type="button">全部图片</button>
+              </div>
+              <div class="gen__progress" id="gen-progress" hidden><div class="gen__bar"><i></i></div></div>
               <p class="gen__status" id="gen-status">就绪。第一次会先启动 ComfyUI（约 1 分钟），并自动把 Ollama 模型请出显存。</p>
             </div>
             <div class="gen__viewport" id="gen-viewport">
@@ -215,6 +225,14 @@
     <div class="dialog__body" id="dlg-body"></div>
   </dialog>
 
+  <dialog class="dialog dialog--gallery" id="gallery-dialog" aria-labelledby="gallery-title">
+    <form method="dialog" class="dialog__head">
+      <h3 id="gallery-title">全部图片</h3>
+      <button class="dialog__close" value="close" aria-label="关闭">✕</button>
+    </form>
+    <div class="gallery-grid" id="gallery-grid"></div>
+  </dialog>
+
   <div class="toasts" id="toasts" aria-live="polite"></div>
 
   <!-- 侧栏图标右键菜单 -->
@@ -235,4 +253,6 @@
   <script src="/app.js"></script>
 </body>
 </html>
+
+
 

@@ -182,6 +182,55 @@ def _wf_zimage(unet: str, clip: str, vae: str, prompt: str, w: int, h: int, seed
     return wf, out_w, out_h
 
 
+
+# ---------------------------------------------------------------- 反推提示词
+VISION_MODEL = "qwen3.5:9b"
+DESCRIBE_PROMPT = (
+    "You are a prompt engineer. Look at this image and write ONE English text-to-image prompt "
+    "that would recreate it. Cover: subject, appearance, clothing, scene, lighting, style, camera. "
+    "Return only the prompt in one paragraph, no explanations, no quotes."
+)
+
+
+def describe(image_base64: str) -> dict:
+    """图片 → 英文提示词（qwen3.5:9b 视觉）。先让 ComfyUI 让出显存。"""
+    if not image_base64:
+        return {"ok": False, "message": "没有收到图片"}
+    if "," in image_base64[:100]:          # 容忍 data URL
+        image_base64 = image_base64.split(",", 1)[1]
+
+    if comfy_alive(2):
+        comfy_free()
+
+    payload = {
+        "model": VISION_MODEL,
+        "stream": False,
+        "messages": [{
+            "role": "user",
+            "content": DESCRIBE_PROMPT,
+            "images": [image_base64],
+        }],
+        "options": {"temperature": 0.2},
+    }
+    try:
+        response = _request(OLLAMA + "/api/chat", payload, timeout=240)
+    except (OSError, urllib.error.URLError) as exc:
+        return {"ok": False, "message": f"调用视觉模型失败：{exc}"}
+
+    content = ((response.get("message") or {}).get("content") or "").strip()
+    if not content:
+        return {"ok": False, "message": "模型没有输出"}
+    content = content.strip().strip('"').strip("'").strip("`").strip()
+    first = content.split("\n\n")[0].strip()
+    return {"ok": True, "prompt": first or content, "model": VISION_MODEL}
+
+def free_vram() -> dict:
+    """手动让 ComfyUI 释放模型和缓存（准备切回聊天/变声时用）。"""
+    if not comfy_alive(2):
+        return {"ok": True, "message": "ComfyUI 没在运行"}
+    comfy_free()
+    _last_engine["name"] = None
+    return {"ok": True, "message": "ComfyUI 已释放模型和显存缓存"}
 # ---------------------------------------------------------------- 任务
 def _update(job: dict, **fields) -> None:
     with LOCK:
@@ -240,7 +289,18 @@ def _submit_and_wait(wf: dict, job: dict, timeout: float = 420) -> tuple[str | N
             return None, "画完了但没拿到文件名（去 output 目录看看）"
 
         elapsed = time.time() - started
-        _update(job, elapsed=round(elapsed, 1), message=f"生成中… {elapsed:.0f}s")
+        message = f"生成中… {elapsed:.0f}s"
+        try:
+            queue = _comfy_get("/queue", timeout=5)
+            running = queue.get("queue_running") or []
+            pending = [item[1] for item in (queue.get("queue_pending") or []) if len(item) > 1]
+            if prompt_id in pending:
+                message = f"排队中… 前面还有 {pending.index(prompt_id) + 1} 个"
+            elif running:
+                message = f"生成中… {elapsed:.0f}s"
+        except (OSError, urllib.error.URLError, ValueError):
+            pass
+        _update(job, elapsed=round(elapsed, 1), message=message)
         if time.time() - last_check > 15:
             last_check = time.time()
             dead = 0 if comfy_alive(2) else dead + 1
@@ -295,14 +355,13 @@ def _run_job(job: dict, params: dict) -> None:
             _update(job, state="error", message=error)
             return
 
-        comfy_free()
         _update(
             job,
             state="done",
             image=filename,
             message=f"完成：{label} · {out_w}×{out_h}"
                     + ("（含高清修复）" if params["hires"] else "")
-                    + f" · {job.get('elapsed', 0):.0f}s · 显存已释放",
+                    + f" · {job.get('elapsed', 0):.0f}s",
             finished=time.time(),
         )
     except Exception as exc:  # noqa: BLE001 - 任务线程兜底
@@ -321,8 +380,11 @@ def start(payload: dict) -> dict:
         height = int(payload.get("height") or 1024)
     except (TypeError, ValueError):
         width = height = 1024
-    width = max(512, min(1024, _r8(width)))
-    height = max(512, min(1024, _r8(height)))
+    width = max(512, min(1216, _r8(width)))
+    height = max(512, min(1216, _r8(height)))
+    if width * height > 1024 * 1024:
+        scale = ((1024 * 1024) / float(width * height)) ** 0.5
+        width, height = _r8(width * scale), _r8(height * scale)
 
     seed = payload.get("seed")
     try:
@@ -375,6 +437,15 @@ def public(job: dict) -> dict:
     }
 
 
+
+def active() -> dict | None:
+    """当前正在跑/排队的任务（刷新页面后也能接上）。"""
+    with LOCK:
+        for job in JOBS.values():
+            if job["state"] in ("queued", "running"):
+                return public(job)
+    return None
+
 def status(job_id: str) -> dict:
     job = JOBS.get(job_id)
     if not job:
@@ -410,4 +481,8 @@ def resolve_image(name: str) -> Path | None:
     except ValueError:
         return None
     return path if path.is_file() else None
+
+
+
+
 

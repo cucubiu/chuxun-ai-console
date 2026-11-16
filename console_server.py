@@ -330,6 +330,8 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 self._json(memory_payload())
             elif path == "/api/ollama/models":
                 self._json(ollama_models_payload())
+            elif path == "/api/image/active":
+                self._json({"ok": True, "job": imagegen.active()})
             elif path == "/api/image/status":
                 query = parse_qs(urlparse(self.path).query)
                 self._json(imagegen.status((query.get("id") or [""])[0]))
@@ -406,6 +408,11 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 self._json(result)
             elif path == "/api/image/generate":
                 self._json(imagegen.start(payload))
+            elif path == "/api/image/describe":
+                image = payload.get("image") or ""
+                self._json(imagegen.describe(image))
+            elif path == "/api/image/free":
+                self._json(imagegen.free_vram())
             elif path == "/api/unload":
                 keys = payload.get("keys") or []
                 if not isinstance(keys, list):
@@ -518,5 +525,8 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+
 
 
