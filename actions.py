@@ -268,6 +268,7 @@ def unload_service(key: str) -> dict:
     service = config.SERVICE_BY_KEY.get(key)
     if not service:
         return {"ok": False, "message": f"未知服务 {key}"}
+    _STARTING.pop(key, None)  # 停掉之后允许马上重新启动
 
     if key == "ollama":
         return ollama_unload([m.get("name") for m in ollama_models() if m.get("name")])
@@ -357,4 +358,5 @@ def service_usage(service: dict, vram_map: dict[int, int],
         "models": claimed,
         "loaded": bool(vram_bytes),
     }
+
 

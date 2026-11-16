@@ -2524,3 +2524,132 @@ body[data-art="on"] .art-hint { opacity: 1; }
 
 @keyframes chat-cursor { 50% { opacity: 0; } }
 
+
+/* 全屏时浮在服务界面左下角的显存/内存卡片 */
+.stage-hud {
+  position: absolute;
+  left: 16px;
+  bottom: 96px;
+  z-index: 7;
+  width: 246px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  box-shadow: var(--shadow);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  pointer-events: none;
+}
+
+.stage-hud[hidden] { display: none !important; }
+
+.stage-hud__row { display: flex; align-items: center; gap: 8px; }
+
+.stage-hud__label { flex: 0 0 26px; font-size: 10.5px; color: var(--text-mute); }
+
+.stage-hud__bar {
+  flex: 1 1 auto;
+  height: 5px;
+  border-radius: 99px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.stage-hud__bar i {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: 99px;
+  background: var(--accent);
+  transition: width 0.4s ease;
+}
+
+.stage-hud__bar i[data-tone="warn"] { background: var(--warn); }
+.stage-hud__bar i[data-tone="danger"] { background: var(--down); }
+
+.stage-hud__value {
+  flex: 0 0 auto;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+/* toast：五彩虹光旋转包边 */
+@property --toast-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
+.toast {
+  position: relative;
+  isolation: isolate;
+}
+
+.toast::before {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  z-index: 1;
+  border-radius: 12px;
+  padding: 2px;
+  background: conic-gradient(from var(--toast-angle),
+    #ff5f6d, #ffc371, #47e5bc, #4facfe, #b06ab3, #ff5f6d);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: toast-rainbow 2.6s linear infinite;
+  pointer-events: none;
+}
+
+@keyframes toast-rainbow {
+  to { --toast-angle: 360deg; }
+}
+
+.notice {
+  position: fixed;
+}
+
+.notice::before {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  z-index: 1;
+  border-radius: 16px;
+  padding: 2px;
+  background: conic-gradient(from var(--toast-angle),
+    #ff5f6d, #ffc371, #47e5bc, #4facfe, #b06ab3, #ff5f6d);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: toast-rainbow 2.6s linear infinite;
+  pointer-events: none;
+}
+
+
+.toast::after,
+.notice::after {
+  content: "";
+  position: absolute;
+  inset: -7px;
+  z-index: 0;
+  border-radius: 16px;
+  padding: 3px;
+  background: conic-gradient(from var(--toast-angle),
+    #ff5f6d, #ffc371, #47e5bc, #4facfe, #b06ab3, #ff5f6d);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  filter: blur(8px);
+  opacity: 0.75;
+  animation: toast-rainbow 2.6s linear infinite;
+  pointer-events: none;
+}

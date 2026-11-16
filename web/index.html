@@ -126,7 +126,8 @@
           </div>
         </header>
         <div class="stage__body">
-          <iframe id="stage-frame" title="服务界面" src="about:blank" referrerpolicy="no-referrer"></iframe>
+          <iframe id="stage-frame" title="服务界面" src="about:blank" referrerpolicy="no-referrer"
+                    allow="microphone; camera; autoplay; speaker-selection; fullscreen; clipboard-write"></iframe>
           <div class="stage__placeholder" id="stage-placeholder">
             <div class="stage__spinner" aria-hidden="true"></div>
             <p class="stage__ph-title" id="stage-ph-title">正在启动…</p>
@@ -224,6 +225,19 @@
           </div>
         </div>
       </div>
+
+      <div class="stage-hud" id="stage-hud" hidden>
+        <div class="stage-hud__row">
+          <span class="stage-hud__label">显存</span>
+          <span class="stage-hud__bar"><i id="hud-vram-bar"></i></span>
+          <span class="stage-hud__value" id="hud-vram-value">—</span>
+        </div>
+        <div class="stage-hud__row">
+          <span class="stage-hud__label">内存</span>
+          <span class="stage-hud__bar"><i id="hud-ram-bar"></i></span>
+          <span class="stage-hud__value" id="hud-ram-value">—</span>
+        </div>
+      </div>
     </section>
 
     <!-- 拖到底时显示的圆环 -->
@@ -317,6 +331,8 @@
   <script src="/app.js"></script>
 </body>
 </html>
+
+
 
 
 

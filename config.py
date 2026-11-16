@@ -57,8 +57,9 @@ OLLAMA_PROCESS_NAMES = ("ollama.exe", "llama-server.exe", "ollama_llama_server.e
 
 PYTHONW = r"C:\Users\chuxun\AppData\Local\Programs\Python\Python312\pythonw.exe"
 ASTRBOT_ROOT = r"D:\AI\workspace\AstrBot-master"
+# 经典 Web 模式：只有 main.exe 一个进程，18888 直接是可内嵌网页（桌面版会多开一个窗口）
 VCCLIENT_EXE = (r"D:\AI\vcclient-forge\vcclient-win-x64-standard-v2.0.78-forge.0.2.0"
-                r"\vcclient-forge.exe")
+                r"\main.exe")
 
 # ---------------------------------------------------------------- 服务表
 # port      —— 唯一可靠判据（交接说明第 2 节：不要按进程名找）
@@ -157,7 +158,7 @@ SERVICES: list[dict] = [
         "note": "5 个内置日语音色",
         "models": [],
         "start": {"kind": "exe", "path": VCCLIENT_EXE,
-                  "cwd": r"D:\AI\vcclient-forge", "wait": 6},
+                  "cwd": r"D:\AI\vcclient-forge\vcclient-win-x64-standard-v2.0.78-forge.0.2.0", "wait": 6},
     },
 ]
 
@@ -169,3 +170,4 @@ if _override:
         raise SystemExit(f"CONSOLE_SERVICES_JSON 不是合法 JSON: {exc}") from exc
 
 SERVICE_BY_KEY = {s["key"]: s for s in SERVICES}
+
