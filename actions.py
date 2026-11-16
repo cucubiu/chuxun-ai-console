@@ -297,13 +297,28 @@ def unload_service(key: str) -> dict:
     if key == "ollama":
         return ollama_unload([m.get("name") for m in ollama_models() if m.get("name")])
 
-    if key in ("workbench", "astrbot"):
+    if key == "workbench":
         models = list(service.get("models") or [])
         loaded = {m.get("name") for m in ollama_models()}
         targets = [m for m in models if m in loaded]
         if not targets:
             return {"ok": True, "message": "它用的模型不在显存里"}
         return ollama_unload(targets)
+
+    if key == "astrbot":
+        # 只卸模型不够：AstrBot 进程还在，QQ 机器人会继续回复。
+        # 先停整个进程树（连带 QQ 适配器），再把 9B/4B 都踢出显存。
+        port = int(service["port"])
+        pid = ports.owner_pid(port)
+        killed = ports.kill_tree(pid) if pid else []
+        models = list(service.get("models") or [])
+        loaded = {m.get("name") for m in ollama_models()}
+        targets = [m for m in models if m in loaded]
+        unloaded = ollama_unload(targets) if targets else {"ok": True, "message": "模型本来就不在显存里"}
+        parts = []
+        parts.append("已停止 AstrBot（结束 %d 个进程）" % len(killed) if killed else "AstrBot 本来就没在运行")
+        parts.append(unloaded.get("message") or "")
+        return {"ok": True, "message": "；".join(p for p in parts if p)}
 
     if key == "comfyui":
         port = int(service["port"])
@@ -388,6 +403,7 @@ def service_usage(service: dict, vram_map: dict[int, int],
         "models": claimed,
         "loaded": bool(vram_bytes),
     }
+
 
 
 

@@ -107,8 +107,10 @@ AstrBot 卡片默认打开控制台自己的「机器人」面板，把「强相
 - **链路图**：QQ/AstrBot(6185) → Provider(`http://127.0.0.1:11434/v1`，OpenAI 兼容) → 对话模型(qwen3.5:9b-bot) + 嵌入模型(bge-m3)。
 - **日志**：直接读 `AstrBot-master/data/logs/astrbot.log` 尾部，不用切到它的 WebUI。
 - **预热 / 刷新 / 原生界面**：模型没进显存时可以先预热；需要完整插件管理时再切原生界面。
+- **清空记忆**：停 AstrBot → 备份 `data_v4.db` → 删除 `conversations`（LLM 上下文）和 `platform_message_history`（QQ 原始消息）→ 重启。旧脚本只删 conversations，且不重启，所以机器人还能把历史读回来。
+- **卸载 = 真停服务**：AstrBot 卡片的「卸载」会结束整棵进程树（约 3 个进程）并卸 9B/4B，不只是 `ollama stop`；QQ 机器人会立即停止回复。
 
-后端接口：`GET /api/bot/info`、`GET /api/bot/logs?lines=`、`POST /api/bot/mode`、`POST /api/bot/warm`。
+后端接口：`GET /api/bot/info`、`GET /api/bot/logs?lines=`、`POST /api/bot/mode`、`POST /api/bot/warm`、`POST /api/bot/clear`。
 
 两个改动值得记：
 
@@ -292,6 +294,7 @@ console/
 - P1 的「加载」对 ComfyUI 只保证进程起来，具体模型的加载仍由第一次出图触发
 - VCClient 没有卸载接口，卸载 = 结束进程（会中断正在用的变声）
 - 受保护进程读不到名字和图标，用占位图 + pid 显示
+
 
 
 

@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import socket
+import sqlite3
 import threading
 import time
 
@@ -151,4 +153,77 @@ def switch_mode(mode: str) -> dict:
         "mode": mode,
         "model": model,
     }
+DB = os.path.join(ROOT, "data", "data_v4.db")
+CLEAR_TABLES = ("conversations", "platform_message_history",
+                "webchat_threads", "session_project_relations", "platform_sessions")
 
+
+def clear_history() -> dict:
+    """真正清空机器人记忆：停进程 → 备份 DB → 删对话/消息表 → 重启。
+
+    只删 conversations 不够：QQ 原始消息在 platform_message_history，
+    不删的话机器人重启后还能把旧聊天读回来。
+    """
+    killed = []
+    pid = ports.owner_pid(int(config.SERVICE_BY_KEY["astrbot"]["port"]))
+    if pid:
+        killed = ports.kill_tree(pid)
+        time.sleep(1.5)
+
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    backups = []
+    if os.path.exists(DB):
+        try:
+            for suffix in ("", "-wal", "-shm"):
+                src = DB + suffix
+                if os.path.exists(src):
+                    dst = f"{src}.bak-{stamp}"
+                    shutil.copy2(src, dst)
+                    backups.append(dst)
+        except OSError as exc:
+            return {"ok": False, "message": f"备份数据库失败，未删除：{exc}"}
+
+    counts = {}
+    try:
+        conn = sqlite3.connect(DB, timeout=15)
+        try:
+            cur = conn.cursor()
+            for table in CLEAR_TABLES:
+                try:
+                    counts[table] = cur.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                    cur.execute(f"DELETE FROM {table}")
+                except sqlite3.Error:
+                    counts[table] = 0
+            conn.commit()
+            try:
+                cur.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            except sqlite3.Error:
+                pass
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        return {"ok": False, "message": f"清空失败：{exc}"}
+
+    restart_error = ""
+    try:
+        service = config.SERVICE_BY_KEY["astrbot"]
+        actions._start_if_down(service)
+        model = _bot_provider(_read_cfg()).get("model")
+        if model:
+            threading.Thread(target=actions.ollama_warm, args=(model,), daemon=True).start()
+    except Exception as exc:  # noqa: BLE001
+        restart_error = f"；但重启 AstrBot 失败：{exc}"
+
+    total = sum(int(v or 0) for v in counts.values())
+    message = (f"已清空 {counts.get('conversations', 0)} 段对话、"
+               f"{counts.get('platform_message_history', 0)} 条原始消息并重启机器人")
+    if restart_error:
+        message += restart_error
+    return {
+        "ok": True,
+        "message": message,
+        "counts": counts,
+        "deleted": total,
+        "backup": backups[0] if backups else None,
+        "killed": killed,
+    }

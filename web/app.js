@@ -36,6 +36,7 @@ const els = {
   botLogs: document.getElementById("bot-logs"),
   botLogsPath: document.getElementById("bot-logs-path"),
   botWarm: document.getElementById("bot-warm"),
+  botClear: document.getElementById("bot-clear"),
   botRefresh: document.getElementById("bot-refresh"),
   botNative: document.getElementById("bot-native"),
 
@@ -1870,6 +1871,26 @@ els.botWarm.addEventListener("click", async () => {
   }
 });
 els.botRefresh.addEventListener("click", loadBot);
+els.botClear.addEventListener("click", () => {
+  askConfirm("清空所有 QQ 对话/消息记忆？\n会先停止 AstrBot、备份数据库、删除对话和原始消息，然后重启（约 30~60 秒）。", async () => {
+    els.botClear.disabled = true;
+    showNotice("正在清空机器人记忆…");
+    try {
+      const result = await postJson("/api/bot/clear");
+      showNotice(result.message, result.ok ? "ok" : "error");
+      if (result.ok) {
+        await loadBot();
+        await waitForBotReady();
+      }
+    } catch (error) {
+      showNotice(`清空失败：${error.message}`, "error");
+    } finally {
+      els.botClear.disabled = false;
+      loadBot();
+      refresh();
+    }
+  });
+});
 els.botNative.addEventListener("click", () => applyStageView("web"));
 els.genSize.addEventListener("click", (event) => {
   const chip = event.target.closest(".chip");
@@ -2692,6 +2713,7 @@ initTheme();
 syncArtSize();
 syncArtScroll();
 startLoop();
+
 
 
 
