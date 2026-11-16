@@ -555,3 +555,73 @@ def resolve_image(name: str) -> Path | None:
 
 
 
+
+ZIMAGE_DEFAULT = ("z_image_turbo_bf16.safetensors", "qwen_3_4b.safetensors", "ae.safetensors")
+SDXL_DEFAULT = "Juggernaut-XL_v9.safetensors"
+
+
+def build_workflow(payload: dict) -> dict:
+    """把当前表单参数变成 ComfyUI 工作流（API 格式），不执行、不需要 ComfyUI 在线。"""
+    prompt = (payload.get("prompt") or "").strip()
+    if not prompt:
+        return {"ok": False, "message": "提示词不能为空"}
+    try:
+        width = int(payload.get("width") or 1024)
+        height = int(payload.get("height") or 1024)
+    except (TypeError, ValueError):
+        width = height = 1024
+    width = max(512, min(1216, _r8(width)))
+    height = max(512, min(1216, _r8(height)))
+    if width * height > 1024 * 1024:
+        scale = ((1024 * 1024) / float(width * height)) ** 0.5
+        width, height = _r8(width * scale), _r8(height * scale)
+
+    try:
+        seed = int(payload.get("seed") or 0)
+    except (TypeError, ValueError):
+        seed = 0
+    seed = seed or (int(time.time() * 1000) % 2147483647)
+    engine = (payload.get("engine") or "auto").lower()
+    if engine == "auto":
+        engine = "zimage"
+    hires = bool(payload.get("hires", True))
+
+    if engine == "sdxl":
+        workflow, out_w, out_h = _wf_sdxl(SDXL_DEFAULT, prompt, width, height, seed, hires)
+    else:
+        workflow, out_w, out_h = _wf_zimage(*ZIMAGE_DEFAULT, prompt, width, height, seed, hires)
+
+    return {
+        "ok": True,
+        "workflow": workflow,
+        "params": {
+            "prompt": prompt,
+            "width": width,
+            "height": height,
+            "engine": engine,
+            "hires": hires,
+            "seed": seed,
+            "output": f"{out_w}x{out_h}",
+        },
+        "note": "ComfyUI API 格式：可直接 POST 到 http://127.0.0.1:8188/prompt",
+    }
+
+
+def zip_images(names: list[str]) -> tuple[bytes | None, str | None]:
+    """把选中的图打成 zip，供「下载」用。"""
+    import io
+    import zipfile
+
+    paths = []
+    for name in names:
+        path = resolve_image(name)
+        if path:
+            paths.append(path)
+    if not paths:
+        return None, None
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for path in paths:
+            archive.write(path, arcname=path.name)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    return buffer.getvalue(), f"console-images-{stamp}.zip"

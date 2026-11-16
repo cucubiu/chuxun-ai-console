@@ -41,6 +41,10 @@ const els = {
   genFile: document.getElementById("gen-file"),
   genAll: document.getElementById("gen-all"),
   genDelete: document.getElementById("gen-delete"),
+  genDownload: document.getElementById("gen-download"),
+  genWorkflow: document.getElementById("gen-workflow"),
+  galleryDownload: document.getElementById("gallery-download"),
+  notice: document.getElementById("notice"),
   galleryDelete: document.getElementById("gallery-delete"),
   galleryConfirm: document.getElementById("gallery-confirm"),
   galleryCancel: document.getElementById("gallery-cancel"),
@@ -400,7 +404,7 @@ let stageView = "web";
 let genJobId = null;
 let genBusy = false;
 let currentImageName = null;
-let galleryDeleteMode = false;
+let galleryMode = null; // "delete" | "download"
 let confirmAction = null;
 let lightboxName = null;
 let chatMessages = [];
@@ -688,6 +692,72 @@ function showGenerated(url, name = null) {
   els.genImage.src = `${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`;
 }
 
+let noticeTimer = null;
+
+function showNotice(text, tone = "ok") {
+  els.notice.textContent = text;
+  els.notice.dataset.tone = tone;
+  els.notice.hidden = false;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => { els.notice.hidden = true; }, 2600);
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+async function downloadCurrent() {
+  if (!currentImageName) {
+    showNotice("现在没有显示任何图", "error");
+    return;
+  }
+  try {
+    const response = await fetch(`/api/image/file?name=${encodeURIComponent(currentImageName)}`);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    downloadBlob(await response.blob(), currentImageName);
+    showNotice("图片已开始下载");
+  } catch (error) {
+    showNotice(`下载失败：${error.message}`, "error");
+  }
+}
+
+async function exportWorkflow() {
+  try {
+    const data = await postJson("/api/image/workflow", currentGenParams());
+    if (!data.ok) throw new Error(data.message || "导出失败");
+    const payload = { params: data.params, note: data.note, workflow: data.workflow };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    downloadBlob(blob, `workflow-${Date.now()}.json`);
+    showNotice("工作流已导出");
+  } catch (error) {
+    showNotice(`导出失败：${error.message}`, "error");
+  }
+}
+
+async function downloadZip(names) {
+  try {
+    const response = await fetch("/api/image/zip", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ names }),
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const disposition = response.headers.get("Content-Disposition") || "";
+    const match = /filename="?([^"]+)"?/.exec(disposition);
+    downloadBlob(await response.blob(), match ? match[1] : "images.zip");
+    showNotice(`已下载 ${names.length} 张图`);
+  } catch (error) {
+    showNotice(`下载失败：${error.message}`, "error");
+  }
+}
+
 function askConfirm(text, action) {
   els.confirmText.textContent = text;
   confirmAction = action;
@@ -753,7 +823,7 @@ async function loadGallery() {
       thumb.alt = item.name;
       thumb.title = item.name;
       thumb.loading = "lazy";
-      thumb.addEventListener("click", () => showGenerated(item.url));
+      thumb.addEventListener("click", () => showGenerated(item.url, item.name));
       els.genGallery.append(thumb);
     }
     if ((data.images || []).length && !els.genImage.classList.contains("is-visible")) {
@@ -884,34 +954,43 @@ async function reverseFromFile(file) {
   }
 }
 
-function setGalleryDeleteMode(on) {
-  galleryDeleteMode = on;
-  els.galleryGrid.classList.toggle("is-deleting", on);
-  els.galleryDelete.hidden = on;
-  els.galleryConfirm.hidden = !on;
-  els.galleryCancel.hidden = !on;
-  els.galleryTip.textContent = on ? "点图片选择，可多选，选好后点「确定删除」" : "点「删除」后可以多选";
-  if (on) updateGalleryConfirmLabel();
-  if (!on) {
+function setGalleryMode(mode) {
+  galleryMode = mode;
+  const active = Boolean(mode);
+  els.galleryGrid.classList.toggle("is-selecting", active);
+  els.galleryDelete.hidden = active;
+  els.galleryDownload.hidden = active;
+  els.galleryConfirm.hidden = !active;
+  els.galleryCancel.hidden = !active;
+  els.galleryTip.textContent = !active
+    ? "点「删除」或「下载」后可以多选"
+    : mode === "delete"
+      ? "点图片选择，可多选，选好后点「确定删除」"
+      : "点图片选择，可多选，选好后点「确定下载」";
+  if (!active) {
     for (const item of els.galleryGrid.querySelectorAll(".gallery-item.is-selected")) {
       item.classList.remove("is-selected");
     }
-    els.galleryConfirm.textContent = "确定删除";
   }
+  updateGalleryConfirmLabel();
 }
 
 function updateGalleryConfirmLabel() {
   const count = els.galleryGrid.querySelectorAll(".gallery-item.is-selected").length;
-  els.galleryConfirm.textContent = count ? `确定删除 (${count})` : "确定删除";
+  const verb = galleryMode === "delete" ? "确定删除" : "确定下载";
+  els.galleryConfirm.textContent = count ? `${verb} (${count})` : verb;
   els.galleryConfirm.disabled = count === 0;
+  els.galleryConfirm.classList.toggle("btn--danger", galleryMode === "delete");
 }
 
 async function deleteImages(names, { refreshGrid = false } = {}) {
   if (!names.length) return;
   const result = await postJson("/api/image/delete", { names });
-  toast(result.ok ? "所删除内容已进Windows回收站" : (result.message || "删除失败"),
-        result.ok ? "ok" : "error");
-  if (!result.ok) return;
+  if (!result.ok) {
+    showNotice(result.message || "删除失败", "error");
+    return;
+  }
+  showNotice("所删除内容已进Windows回收站");
   if (currentImageName && names.includes(currentImageName)) {
     currentImageName = null;
     els.genImage.classList.remove("is-visible");
@@ -950,7 +1029,7 @@ async function openGalleryDialog() {
       button.append(image, check);
 
       button.addEventListener("click", () => {
-        if (galleryDeleteMode) {
+        if (galleryMode) {
           button.classList.toggle("is-selected");
           updateGalleryConfirmLabel();
           return;
@@ -963,7 +1042,7 @@ async function openGalleryDialog() {
     if (!(data.images || []).length) {
       els.galleryGrid.innerHTML = '<p class="procs__empty">output 目录里还没有图</p>';
     }
-    setGalleryDeleteMode(false);
+    setGalleryMode(null);
   } catch (error) {
     els.galleryGrid.innerHTML = `<p class="dialog__error">读取失败：${error.message}</p>`;
   }
@@ -1180,7 +1259,7 @@ els.chatClear.addEventListener("click", () => {
 
 els.genDelete.addEventListener("click", () => {
   if (!currentImageName) {
-    toast("现在没有显示任何图", "error");
+    showNotice("现在没有显示任何图", "error");
     return;
   }
   askConfirm(`删除这张图？\n${currentImageName}`, async () => {
@@ -1188,16 +1267,27 @@ els.genDelete.addEventListener("click", () => {
   });
 });
 
-els.galleryDelete.addEventListener("click", () => setGalleryDeleteMode(true));
-els.galleryCancel.addEventListener("click", () => setGalleryDeleteMode(false));
-els.galleryConfirm.addEventListener("click", () => {
+els.genDownload.addEventListener("click", downloadCurrent);
+els.genWorkflow.addEventListener("click", exportWorkflow);
+
+els.galleryDelete.addEventListener("click", () => setGalleryMode("delete"));
+els.galleryDownload.addEventListener("click", () => setGalleryMode("download"));
+els.galleryCancel.addEventListener("click", () => setGalleryMode(null));
+els.galleryConfirm.addEventListener("click", async () => {
   const names = [...els.galleryGrid.querySelectorAll(".gallery-item.is-selected")]
     .map((item) => item.dataset.name);
   if (!names.length) return;
-  askConfirm(`删除选中的 ${names.length} 张图？`, async () => {
-    setGalleryDeleteMode(false);
-    await deleteImages(names, { refreshGrid: true });
-  });
+
+  if (galleryMode === "delete") {
+    askConfirm(`删除选中的 ${names.length} 张图？`, async () => {
+      setGalleryMode(null);
+      await deleteImages(names, { refreshGrid: true });
+    });
+    return;
+  }
+
+  setGalleryMode(null);
+  await downloadZip(names);
 });
 
 els.lightboxDelete.addEventListener("click", () => {
@@ -1219,7 +1309,7 @@ els.confirmCancel.addEventListener("click", () => {
   confirmAction = null;
   els.confirmDialog.close();
 });
-els.galleryDialog.addEventListener("close", () => setGalleryDeleteMode(false));
+els.galleryDialog.addEventListener("close", () => setGalleryMode(null));
 els.genFree.addEventListener("click", async () => {
   const pending = toast("正在让 ComfyUI 释放显存…", "info", true);
   try {
@@ -1800,10 +1890,33 @@ if (params.get("chatdemo") === "1") {
 if (params.get("gallery") === "1") {
   setTimeout(openGalleryDialog, 1400);
 }
+if (params.get("gallerydownload") === "1") {
+  setTimeout(async () => {
+    await openGalleryDialog();
+    setGalleryMode("download");
+  }, 1400);
+}
+if (params.get("notice") === "1") {
+  setTimeout(() => {
+    els.notice.textContent = "所删除内容已进Windows回收站";
+    els.notice.dataset.tone = "ok";
+    els.notice.hidden = false;
+  }, 1200);
+}
+if (params.get("thumbtest") === "1") {
+  setTimeout(() => {
+    const thumbs = els.genGallery.querySelectorAll(".gen__thumb");
+    if (thumbs[1]) thumbs[1].click();
+    setTimeout(() => {
+      els.notice.textContent = "当前选中：" + (currentImageName || "空");
+      els.notice.hidden = false;
+    }, 500);
+  }, 1800);
+}
 if (params.get("gallerydelete") === "1") {
   setTimeout(async () => {
     await openGalleryDialog();
-    setGalleryDeleteMode(true);
+    setGalleryMode("delete");
   }, 1400);
 }
 if (params.get("confirmdemo") === "1") {
@@ -1839,6 +1952,11 @@ initTheme();
 syncArtSize();
 syncArtScroll();
 startLoop();
+
+
+
+
+
 
 
 

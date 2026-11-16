@@ -416,6 +416,19 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 self._json(imagegen.free_vram())
             elif path == "/api/chat":
                 self._json(chat.chat(payload.get("model") or "", payload.get("messages") or []))
+            elif path == "/api/image/workflow":
+                self._json(imagegen.build_workflow(payload))
+            elif path == "/api/image/zip":
+                names = payload.get("names") or []
+                if not isinstance(names, list):
+                    self._error(HTTPStatus.BAD_REQUEST, "names 必须是数组")
+                    return
+                data, filename = imagegen.zip_images([str(n) for n in names])
+                if not data:
+                    self._error(HTTPStatus.NOT_FOUND, "没有可下载的图")
+                    return
+                self._send(HTTPStatus.OK, data, "application/zip",
+                           extra={"Content-Disposition": f'attachment; filename="{filename}"'})
             elif path == "/api/image/delete":
                 names = payload.get("names") or []
                 if not isinstance(names, list):
@@ -534,6 +547,7 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
 
 
 
