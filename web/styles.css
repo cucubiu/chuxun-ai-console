@@ -1704,12 +1704,12 @@ body[data-art="on"] .art-hint { opacity: 1; }
   border: 1px solid transparent;
   border-radius: 10px;
   background: transparent;
-  color: var(--text-mute);
+  color: var(--text-dim);
   cursor: pointer;
   transition: color 0.15s, border-color 0.15s, background 0.15s;
 }
 
-.rail__btn svg { width: 18px; height: 18px; }
+.rail__btn svg { width: 19px; height: 19px; }
 
 .rail__btn:hover {
   color: var(--text);
@@ -1742,3 +1742,4 @@ body[data-art="on"] .art-hint { opacity: 1; }
 @media (max-width: 760px) {
   .stage__rail { display: none; }
 }
+
