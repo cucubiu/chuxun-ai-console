@@ -1990,6 +1990,9 @@ if (params.get("ctx")) {
 if (params.get("stageview") === "gallery") {
   setTimeout(() => applyStageView("gallery"), 1100);
 }
+if (params.get("chatnew") === "1") {
+  setTimeout(() => els.chatNew.click(), 1700);
+}
 if (params.get("chatdemo") === "1") {
   setTimeout(() => {
     const demoChat = currentChat() || newChatSession();
@@ -2071,6 +2074,7 @@ initTheme();
 syncArtSize();
 syncArtScroll();
 startLoop();
+
 
 
 
