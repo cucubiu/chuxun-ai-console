@@ -36,6 +36,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import config
 import chat
+import bot
 import actions
 import gpu
 import icons
@@ -339,6 +340,11 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             elif path == "/api/chat/status":
                 query = parse_qs(urlparse(self.path).query)
                 self._json(chat.status((query.get("id") or [""])[0]))
+            elif path == "/api/bot/info":
+                self._json(bot.info())
+            elif path == "/api/bot/logs":
+                query = parse_qs(urlparse(self.path).query)
+                self._json(bot.logs((query.get("lines") or ["40"])[0]))
             elif path == "/api/image/file":
                 query = parse_qs(urlparse(self.path).query)
                 name = unquote((query.get("name") or [""])[0])
@@ -422,6 +428,10 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 self._json(chat.chat(payload.get("model") or "", payload.get("messages") or []))
             elif path == "/api/chat/stream":
                 self._json(chat.start_stream(payload.get("model") or "", payload.get("messages") or []))
+            elif path == "/api/bot/mode":
+                self._json(bot.switch_mode((payload.get("mode") or "").lower()))
+            elif path == "/api/bot/warm":
+                self._json(bot.warm())
             elif path == "/api/image/workflow":
                 self._json(imagegen.build_workflow(payload))
             elif path == "/api/image/zip":
@@ -553,6 +563,7 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
 
 
 

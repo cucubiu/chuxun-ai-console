@@ -140,7 +140,7 @@ SERVICES: list[dict] = [
         "start": {
             "kind": "pythonw",
             "path": ASTRBOT_ROOT + r"\.venv\Scripts\pythonw.exe",
-            "args": ["switch_model.py", "9b"],
+            "args": ["main.py"],
             "cwd": ASTRBOT_ROOT,
             "wait": 4,
         },
@@ -170,4 +170,5 @@ if _override:
         raise SystemExit(f"CONSOLE_SERVICES_JSON 不是合法 JSON: {exc}") from exc
 
 SERVICE_BY_KEY = {s["key"]: s for s in SERVICES}
+
 

@@ -25,6 +25,18 @@ const els = {
   stageLoad: document.getElementById("stage-load"),
   ctxmenu: document.getElementById("ctxmenu"),
   stageTabs: document.getElementById("stage-tabs"),
+  botTabs: document.getElementById("bot-tabs"),
+  botPanel: document.getElementById("bot-panel"),
+  botTitle: document.getElementById("bot-title"),
+  botSub: document.getElementById("bot-sub"),
+  botBadges: document.getElementById("bot-badges"),
+  botModes: document.getElementById("bot-modes"),
+  botChain: document.getElementById("bot-chain"),
+  botLogs: document.getElementById("bot-logs"),
+  botLogsPath: document.getElementById("bot-logs-path"),
+  botWarm: document.getElementById("bot-warm"),
+  botRefresh: document.getElementById("bot-refresh"),
+  botNative: document.getElementById("bot-native"),
 
   genPanel: document.getElementById("gen-panel"),
   genPrompt: document.getElementById("gen-prompt"),
@@ -410,6 +422,8 @@ let genJobId = null;
 let genBusy = false;
 let currentImageName = null;
 let galleryMode = null; // "delete" | "download"
+let botPollTimer = null;
+let botSwitching = false;
 let confirmAction = null;
 let lightboxName = null;
 let chatSessions = [];
@@ -1047,13 +1061,145 @@ async function sendChat() {
   }
 }
 
+function stopBotPoll() {
+  if (botPollTimer) {
+    clearInterval(botPollTimer);
+    botPollTimer = null;
+  }
+}
+
+function botModeButtons(disabled) {
+  for (const button of els.botModes.children) button.disabled = disabled;
+}
+
+function renderBot(bot) {
+  els.botTitle.textContent = `${bot.label} · ${bot.model}`;
+  els.botSub.textContent = bot.online
+    ? (bot.loaded
+      ? `AstrBot 在线 · 模型已在显存（${(bot.vram_bytes / 1024 ** 3).toFixed(1)}G）`
+      : "AstrBot 在线 · 模型未加载（QQ 第一条消息要等约 50 秒）")
+    : "AstrBot 离线 · 点右上角「加载这个服务」或原生界面启动";
+
+  els.botBadges.innerHTML = "";
+  const badge = (text, tone) => {
+    const span = document.createElement("span");
+    span.className = "bot__badge";
+    span.dataset.tone = tone || "";
+    span.textContent = text;
+    els.botBadges.append(span);
+  };
+  badge(bot.online ? "机器人在线" : "机器人离线", bot.online ? "ok" : "down");
+  badge(bot.loaded ? "模型已加载" : "模型未加载", bot.loaded ? "ok" : "warn");
+  badge(bot.label, "");
+
+  for (const button of els.botModes.children) {
+    button.classList.toggle("is-active", button.dataset.mode === bot.mode);
+    button.disabled = botSwitching;
+  }
+
+  const node = (label, value, hint) => {
+    const div = document.createElement("div");
+    div.className = "bot-node";
+    div.innerHTML = `<span class="bot-node__label">${escapeHtml(label)}</span>
+      <span class="bot-node__value">${escapeHtml(value)}</span>
+      <span class="bot-node__hint">${escapeHtml(hint)}</span>`;
+    return div;
+  };
+  const arrow = (text) => {
+    const span = document.createElement("span");
+    span.className = "bot-arrow";
+    span.textContent = text;
+    return span;
+  };
+
+  els.botChain.innerHTML = "";
+  els.botChain.append(
+    node("IM 入口", "QQ / AstrBot", `端口 6185 · ${bot.online ? "在线" : "离线"}`),
+    arrow("→"),
+    node("Provider", bot.provider.api_base || "ollama-local", "OpenAI 兼容接口"),
+    arrow("→"),
+    node("对话模型", bot.model, bot.loaded ? "已在显存" : "未加载"),
+    arrow("+"),
+    node("嵌入模型", bot.embedding || "bge-m3", "记忆 / 检索"),
+  );
+
+  const note = document.createElement("p");
+  note.className = "bot__note";
+  note.textContent = "强相关：机器人的回复质量、上下文长度、显存占用都由这条链决定；弱绑定：换模型/换 provider 只改 AstrBot 配置，控制台这边能随时切换。";
+  els.botChain.append(note);
+
+  els.botLogsPath.textContent = bot.log_path;
+}
+
+async function loadBot() {
+  try {
+    const [infoRes, logRes] = await Promise.all([
+      fetch("/api/bot/info", { cache: "no-store" }).then((r) => r.json()),
+      fetch("/api/bot/logs?lines=40", { cache: "no-store" }).then((r) => r.json()),
+    ]);
+    if (!infoRes.ok) throw new Error(infoRes.message || "读取失败");
+    renderBot(infoRes.bot);
+    if (logRes.ok) {
+      els.botLogs.textContent = logRes.lines.join("\n");
+      els.botLogs.scrollTop = els.botLogs.scrollHeight;
+    }
+  } catch (error) {
+    els.botSub.textContent = `读取机器人状态失败：${error.message}`;
+  }
+}
+
+async function waitForBotReady() {
+  for (let i = 0; i < 45; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    try {
+      const res = await fetch("/api/bot/info", { cache: "no-store" }).then((r) => r.json());
+      if (res.ok && res.bot.loaded) {
+        await loadBot();
+        return;
+      }
+    } catch {
+      /* 继续等 */
+    }
+  }
+  await loadBot();
+}
+
+function switchBotMode(mode) {
+  if (botSwitching) return;
+  const label = mode === "9b" ? "聊天模式 9B" : "游戏模式 4B";
+  askConfirm(`切到「${label}」？\\n会重启 AstrBot、卸载当前模型，预计 60~90 秒（AstrBot 启动较慢）。`, async () => {
+    botSwitching = true;
+    botModeButtons(true);
+    showNotice(`正在切到${label}…`);
+    try {
+      const result = await postJson("/api/bot/mode", { mode });
+      showNotice(result.message, result.ok ? "ok" : "error");
+      if (result.ok) {
+        await loadBot();
+        await waitForBotReady();
+      }
+    } catch (error) {
+      showNotice(`切换失败：${error.message}`, "error");
+    } finally {
+      botSwitching = false;
+      botModeButtons(false);
+      loadBot();
+      refresh();
+    }
+  });
+}
+
 function applyStageView(view) {
   stageView = view;
   els.stage.dataset.view = view;
   els.genPanel.hidden = view !== "gen";
   els.chatPanel.hidden = view !== "chat";
   els.galleryView.hidden = view !== "gallery";
+  els.botPanel.hidden = view !== "bot";
   for (const tab of els.stageTabs.children) {
+    tab.classList.toggle("is-active", tab.dataset.view === view);
+  }
+  for (const tab of els.botTabs.children) {
     tab.classList.toggle("is-active", tab.dataset.view === view);
   }
   if (view === "web") {
@@ -1069,6 +1215,11 @@ function applyStageView(view) {
     ensureChatModels();
     renderChatSidebar();
     renderChat();
+  }
+  stopBotPoll();
+  if (view === "bot") {
+    loadBot();
+    botPollTimer = setInterval(loadBot, 6000);
   }
 }
 
@@ -1426,13 +1577,17 @@ function switchStage(key, starting = false) {
 
   const isComfy = key === "comfyui";
   const isOllama = key === "ollama";
+  const isAstrbot = key === "astrbot";
   els.stageTabs.hidden = !isComfy;
+  els.botTabs.hidden = !isAstrbot;
   if (isComfy) {
     applyStageView("gen");
     loadGallery();
     attachActiveJob();
   } else if (isOllama) {
     applyStageView("chat");
+  } else if (isAstrbot) {
+    applyStageView("bot");
   } else {
     delete els.stage.dataset.view;
   }
@@ -1477,6 +1632,8 @@ function closeStage() {
   els.genPanel.hidden = true;
   els.chatPanel.hidden = true;
   els.galleryView.hidden = true;
+  els.botPanel.hidden = true;
+  stopBotPoll();
   els.stage.hidden = true;
   els.splitter.hidden = true;
   els.app.dataset.stage = "closed";
@@ -1591,6 +1748,30 @@ els.stageClose.addEventListener("click", closeStage);
 for (const tab of els.stageTabs.children) {
   tab.addEventListener("click", () => applyStageView(tab.dataset.view));
 }
+for (const tab of els.botTabs.children) {
+  tab.addEventListener("click", () => applyStageView(tab.dataset.view));
+}
+els.botModes.addEventListener("click", (event) => {
+  const button = event.target.closest(".bot-mode");
+  if (!button || button.disabled) return;
+  switchBotMode(button.dataset.mode);
+});
+els.botWarm.addEventListener("click", async () => {
+  els.botWarm.disabled = true;
+  showNotice("正在把机器人模型压进显存（约 30~60 秒）…");
+  try {
+    const result = await postJson("/api/bot/warm");
+    showNotice(result.message, result.ok ? "ok" : "error");
+  } catch (error) {
+    showNotice(`预热失败：${error.message}`, "error");
+  } finally {
+    els.botWarm.disabled = false;
+    loadBot();
+    refresh();
+  }
+});
+els.botRefresh.addEventListener("click", loadBot);
+els.botNative.addEventListener("click", () => applyStageView("web"));
 els.genSize.addEventListener("click", (event) => {
   const chip = event.target.closest(".chip");
   if (!chip) return;
@@ -2395,6 +2576,9 @@ initTheme();
 syncArtSize();
 syncArtScroll();
 startLoop();
+
+
+
 
 
 

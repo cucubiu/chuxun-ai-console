@@ -98,6 +98,22 @@ VCClient 的界面语言下拉是**整页刷新**（代码里就是 `location.re
 - 切语言时音频会断开，界面重载后要**重新点「开始」**
 - 不要在录音/变声过程中切语言
 - 切完如果麦克风没反应，刷新一次控制台里的 VCClient 页（右上「刷新」），再点开始
+
+## 机器人（P4）
+
+AstrBot 卡片默认打开控制台自己的「机器人」面板，把「强相关、弱绑定」这条链路直接画出来：
+
+- **模式切换**：聊天模式 9B（32K 上下文，约 6.3G 显存）/ 游戏模式 4B（16K，约 3.4G）。点一下会：停 AstrBot → 卸 9B/4B → 改 `data/cmd_config.json` 的 `qwen-bot.model` → 用 `main.py` 重启 → 后台预热。实测 4B 生效后显存 3.4G，切回 9B 是 6.3G；重启 AstrBot 约 20~70 秒。
+- **链路图**：QQ/AstrBot(6185) → Provider(`http://127.0.0.1:11434/v1`，OpenAI 兼容) → 对话模型(qwen3.5:9b-bot) + 嵌入模型(bge-m3)。
+- **日志**：直接读 `AstrBot-master/data/logs/astrbot.log` 尾部，不用切到它的 WebUI。
+- **预热 / 刷新 / 原生界面**：模型没进显存时可以先预热；需要完整插件管理时再切原生界面。
+
+后端接口：`GET /api/bot/info`、`GET /api/bot/logs?lines=`、`POST /api/bot/mode`、`POST /api/bot/warm`。
+
+两个改动值得记：
+
+- AstrBot 原来的启动命令是 `switch_model.py 9b`，每次启动都会强制回 9B；现在改成直接 `main.py`，模式由面板决定。
+- `cmd_config.json` 带 UTF-8 BOM，读取要用 `utf-8-sig`。
 ## 工作状态（没有另做一套布局）
 
 第二套"三栏布局"评估后没有单独做——现有分屏已经能承担工作区，另起一套只会多一份维护。改成把工作状态补进分屏：
@@ -235,6 +251,7 @@ console/
 - P1 的「加载」对 ComfyUI 只保证进程起来，具体模型的加载仍由第一次出图触发
 - VCClient 没有卸载接口，卸载 = 结束进程（会中断正在用的变声）
 - 受保护进程读不到名字和图标，用占位图 + pid 显示
+
 
 
 

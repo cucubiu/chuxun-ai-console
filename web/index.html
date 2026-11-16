@@ -118,6 +118,10 @@
             <button type="button" class="stage__tab" data-view="gallery">画廊</button>
             <button type="button" class="stage__tab" data-view="web">原生界面</button>
           </div>
+          <div class="stage__tabs" id="bot-tabs" hidden>
+            <button type="button" class="stage__tab is-active" data-view="bot">机器人</button>
+            <button type="button" class="stage__tab" data-view="web">原生界面</button>
+          </div>
           <div class="stage__actions">
             <button class="btn btn--sm" id="stage-reload" type="button">刷新</button>
             <button class="btn btn--sm" id="stage-focus" type="button" title="隐藏左侧控制台，只留服务界面">全屏</button>
@@ -210,6 +214,45 @@
                 </div>
               </form>
             </div>
+          </div>
+
+          <!-- P4 机器人面板 -->
+          <div class="bot" id="bot-panel" hidden>
+            <div class="bot__hero">
+              <div>
+                <p class="bot__eyebrow">AstrBot × Ollama</p>
+                <h2 class="bot__title" id="bot-title">QQ 机器人</h2>
+                <p class="bot__sub" id="bot-sub">读取中…</p>
+              </div>
+              <div class="bot__badges" id="bot-badges"></div>
+            </div>
+
+            <div class="bot__modes" id="bot-modes">
+              <button class="bot-mode" data-mode="9b" type="button">
+                <strong>聊天模式 9B</strong>
+                <span>32K 上下文 · 约 7GB 显存 · 回答质量更好</span>
+              </button>
+              <button class="bot-mode" data-mode="4b" type="button">
+                <strong>游戏模式 4B</strong>
+                <span>16K 上下文 · 约 3.6GB 显存 · 给游戏让出显存</span>
+              </button>
+            </div>
+
+            <div class="bot__chain" id="bot-chain"></div>
+
+            <div class="bot__actions">
+              <button class="btn btn--sm" id="bot-warm" type="button">预热模型</button>
+              <button class="btn btn--sm" id="bot-refresh" type="button">刷新</button>
+              <button class="btn btn--sm" id="bot-native" type="button">原生界面</button>
+            </div>
+
+            <section class="bot__logs-wrap">
+              <div class="bot__logs-head">
+                <span>最近日志</span>
+                <span id="bot-logs-path"></span>
+              </div>
+              <pre class="bot__logs" id="bot-logs">读取中…</pre>
+            </section>
           </div>
 
           <!-- 画廊瀑布流（多选删除 / 下载都在这里） -->
@@ -318,6 +361,7 @@
   <script src="/app.js"></script>
 </body>
 </html>
+
 
 
 
