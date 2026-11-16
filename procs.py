@@ -66,9 +66,56 @@ def path_of(pid: int) -> str | None:
         _k32.CloseHandle(handle)
 
 
+
+TH32CS_SNAPPROCESS = 0x00000002
+
+_k32.CreateToolhelp32Snapshot.argtypes = [wt.DWORD, wt.DWORD]
+_k32.CreateToolhelp32Snapshot.restype = wt.HANDLE
+
+
+class _PROCESSENTRY32W(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", wt.DWORD),
+        ("cntUsage", wt.DWORD),
+        ("th32ProcessID", wt.DWORD),
+        ("th32DefaultHeapID", ctypes.c_size_t),
+        ("th32ModuleID", wt.DWORD),
+        ("cntThreads", wt.DWORD),
+        ("th32ParentProcessID", wt.DWORD),
+        ("pcPriClassBase", wt.LONG),
+        ("dwFlags", wt.DWORD),
+        ("szExeFile", wt.WCHAR * 260),
+    ]
+
+
+_k32.Process32FirstW.argtypes = [wt.HANDLE, ctypes.POINTER(_PROCESSENTRY32W)]
+_k32.Process32FirstW.restype = wt.BOOL
+_k32.Process32NextW.argtypes = [wt.HANDLE, ctypes.POINTER(_PROCESSENTRY32W)]
+_k32.Process32NextW.restype = wt.BOOL
+
+
+def _toolhelp_name(pid: int) -> str | None:
+    """受保护进程（dwm 等）QueryFullProcessImageName 失败时的兜底。"""
+    snapshot = _k32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+    if not snapshot or snapshot == -1:
+        return None
+    try:
+        entry = _PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(entry)
+        ok = _k32.Process32FirstW(snapshot, ctypes.byref(entry))
+        while ok:
+            if entry.th32ProcessID == pid:
+                return entry.szExeFile or None
+            ok = _k32.Process32NextW(snapshot, ctypes.byref(entry))
+        return None
+    finally:
+        _k32.CloseHandle(snapshot)
+
 def name_of(pid: int) -> str | None:
     path = path_of(pid)
-    return os.path.basename(path) if path else None
+    if path:
+        return os.path.basename(path)
+    return _toolhelp_name(pid)
 
 
 def working_set_bytes(pid: int) -> int | None:
@@ -129,3 +176,5 @@ def top_by_working_set(limit: int = 6, min_bytes: int = 64 * 1024 * 1024) -> lis
         })
     rows.sort(key=lambda r: -r["used_bytes"])
     return rows[:limit]
+
+

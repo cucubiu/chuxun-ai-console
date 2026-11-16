@@ -25,6 +25,7 @@ const els = {
   stageLoad: document.getElementById("stage-load"),
   ctxmenu: document.getElementById("ctxmenu"),
   stageTabs: document.getElementById("stage-tabs"),
+  releaseVram: document.getElementById("release-vram"),
   botTabs: document.getElementById("bot-tabs"),
   botPanel: document.getElementById("bot-panel"),
   botTitle: document.getElementById("bot-title"),
@@ -439,9 +440,13 @@ let prevDashWidth = null;
 
 function loadFrame(service, online) {
   if (online) {
-    if (els.stageFrame.dataset.url !== service.ui) {
-      els.stageFrame.src = service.ui;
-      els.stageFrame.dataset.url = service.ui;
+    const theme = document.documentElement.dataset.theme || "light";
+    const url = service.key === "workbench"
+      ? `${service.ui}${service.ui.includes("?") ? "&" : "?"}theme=${theme}`
+      : service.ui;
+    if (els.stageFrame.dataset.url !== url) {
+      els.stageFrame.src = url;
+      els.stageFrame.dataset.url = url;
     }
     els.stagePlaceholder.hidden = true;
   } else {
@@ -1894,6 +1899,14 @@ els.confirmCancel.addEventListener("click", () => {
   confirmAction = null;
   els.confirmDialog.close();
 });
+els.releaseVram.addEventListener("click", () => {
+  askConfirm("关闭 ComfyUI 并卸载 Ollama 模型？\n会释放约 2G 显存；ComfyUI 下次生成需要冷启动（约 1 分钟）。", async () => {
+    const result = await postJson("/api/unload", { keys: ["ollama", "comfyui"] });
+    for (const item of result.results || []) toast(item.message, item.ok ? "ok" : "error");
+    showNotice("已释放显存");
+    refresh();
+  });
+});
 els.genFree.addEventListener("click", async () => {
   const pending = toast("正在让 ComfyUI 释放显存…", "info", true);
   try {
@@ -2414,6 +2427,7 @@ function initTheme() {
     const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
     document.documentElement.dataset.theme = next;
     localStorage.setItem("console-theme-v2", next);
+    els.stageFrame.contentWindow?.postMessage({ type: "console-theme", theme: next }, "*");
     syncArtScroll();
   });
 }
@@ -2576,6 +2590,9 @@ initTheme();
 syncArtSize();
 syncArtScroll();
 startLoop();
+
+
+
 
 
 

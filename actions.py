@@ -306,9 +306,15 @@ def unload_service(key: str) -> dict:
         return ollama_unload(targets)
 
     if key == "comfyui":
-        if not _port_open(int(service["port"])):
+        port = int(service["port"])
+        if not _port_open(port):
             return {"ok": True, "message": "ComfyUI 没在运行，显存本来就是空的"}
-        return comfy_free(int(service["port"]))
+        comfy_free(port)
+        pid = ports.owner_pid(port)
+        killed = ports.kill_tree(pid) if pid else []
+        if not killed:
+            return {"ok": False, "message": "模型已卸，但 ComfyUI 进程没关掉"}
+        return {"ok": True, "message": "ComfyUI 已关闭，模型和进程上下文一起释放"}
 
     if key == "vcclient":
         pid = ports.owner_pid(int(service["port"]))
@@ -382,6 +388,7 @@ def service_usage(service: dict, vram_map: dict[int, int],
         "models": claimed,
         "loaded": bool(vram_bytes),
     }
+
 
 
 

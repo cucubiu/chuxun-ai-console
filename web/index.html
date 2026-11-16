@@ -76,7 +76,8 @@
           <section class="section section--meters" aria-labelledby="vram-title">
             <div class="section__head">
               <h2 id="vram-title">显存</h2>
-              <span class="section__note">DXGI + PDH · 这台 AMD 卡没有 nvidia-smi</span>
+              <span class="section__note">DXGI + PDH · 进程按 Local Usage</span>
+              <button class="btn btn--sm section__action" id="release-vram" type="button">释放显存</button>
             </div>
             <article class="meter" data-meter="vram" id="vram-panel"></article>
           </section>
@@ -361,6 +362,7 @@
   <script src="/app.js"></script>
 </body>
 </html>
+
 
 
 

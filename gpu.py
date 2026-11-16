@@ -209,13 +209,9 @@ def snapshot() -> dict:
     primary = max(adapters, key=lambda a: a["vram_bytes"]) if adapters else None
 
     total = primary["vram_bytes"] if primary else registry_vram_bytes()
-    # 虚拟显示适配器会克隆同一块卡：同型号同显存的一起计入
-    luids = {
-        a["luid"] for a in adapters
-        if primary and a["name"] == primary["name"] and a["vram_bytes"] == primary["vram_bytes"]
-    }
-    if primary and not luids:
-        luids = {primary["luid"]}
+    # MuMu / GameViewer 的虚拟显示适配器是同一块物理卡的克隆，
+    # 它们的计数器会把同一份显存再报一遍；按进程归因时只用主适配器的 LUID。
+    luids = {primary["luid"]} if primary else set()
 
     used: float | None = None
     per_pid: dict[int, float] = {}
@@ -236,7 +232,7 @@ def snapshot() -> dict:
         used = None
 
     try:
-        rows = _read_counters(_expand(r"\GPU Process Memory(*)\Dedicated Usage"))
+        rows = _read_counters(_expand(r"\GPU Process Memory(*)\Local Usage"))
         for path, value in rows:
             if not value:
                 continue
@@ -253,9 +249,10 @@ def snapshot() -> dict:
     processes = []
     for pid, bytes_used in sorted(per_pid.items(), key=lambda kv: -kv[1])[:5]:
         exe = procs.path_of(pid)
+        name = procs.name_of(pid) or (os.path.basename(exe) if exe else f"pid-{pid}")
         processes.append({
             "pid": pid,
-            "name": os.path.basename(exe) if exe else f"pid-{pid}",
+            "name": name,
             "exe": exe,
             "used_bytes": int(bytes_used),
         })
@@ -285,3 +282,5 @@ if __name__ == "__main__":  # 手动体检：python gpu.py
     import json
 
     print(json.dumps(snapshot(), ensure_ascii=False, indent=2))
+
+

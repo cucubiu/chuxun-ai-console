@@ -2747,3 +2747,5 @@ body[data-art="on"] .art-hint { opacity: 1; }
   white-space: pre-wrap;
   word-break: break-all;
 }
+
+.section__action { margin-left: auto; }
