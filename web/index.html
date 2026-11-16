@@ -113,6 +113,10 @@
             <span class="stage__sub" id="stage-sub"></span>
           </span>
           <span class="stage__state" id="stage-state">启动中</span>
+          <div class="stage__tabs" id="stage-tabs" hidden>
+            <button type="button" class="stage__tab is-active" data-view="gen">生图</button>
+            <button type="button" class="stage__tab" data-view="web">原生界面</button>
+          </div>
           <div class="stage__actions">
             <button class="btn btn--sm" id="stage-reload" type="button">刷新</button>
             <button class="btn btn--sm" id="stage-focus" type="button" title="隐藏左侧控制台，只留服务界面">全屏</button>
@@ -127,6 +131,40 @@
             <p class="stage__ph-title" id="stage-ph-title">正在启动…</p>
             <p class="stage__ph-note" id="stage-ph-note">服务起来后这里会自动显示界面；若一直空白，点右上角「外部打开」</p>
             <button class="btn" id="stage-load" type="button" hidden>加载这个服务</button>
+          </div>
+
+          <!-- 生图面板（ComfyUI 服务的默认视图） -->
+          <div class="gen" id="gen-panel" hidden>
+            <div class="gen__form">
+              <label class="gen__label" for="gen-prompt">提示词（英文）</label>
+              <textarea id="gen-prompt" rows="3" spellcheck="false"
+                        placeholder="a red fox in a snowy forest at sunrise, soft light, highly detailed"></textarea>
+              <div class="gen__row">
+                <span class="gen__label">尺寸</span>
+                <div class="gen__chips" id="gen-size">
+                  <button type="button" class="chip is-active" data-w="1024" data-h="1024">1024²</button>
+                  <button type="button" class="chip" data-w="832" data-h="1216">832×1216</button>
+                  <button type="button" class="chip" data-w="1216" data-h="832">1216×832</button>
+                </div>
+                <label class="gen__check" title="Z-Image 的高清修复很慢，可能超过 7 分钟">
+                  <input type="checkbox" id="gen-hires"> 高清修复
+                </label>
+                <select id="gen-engine" class="gen__select" title="引擎">
+                  <option value="auto">自动选引擎</option>
+                  <option value="zimage">Z-Image Turbo</option>
+                  <option value="sdxl">SDXL</option>
+                </select>
+                <button class="btn btn--primary" id="gen-run" type="button">生成</button>
+              </div>
+              <p class="gen__status" id="gen-status">就绪。第一次会先启动 ComfyUI（约 1 分钟），并自动把 Ollama 模型请出显存。</p>
+            </div>
+            <div class="gen__viewport" id="gen-viewport">
+              <div class="gen__empty" id="gen-empty">
+                还没有图。<br>写一句英文提示词，点「生成」。
+              </div>
+              <img class="gen__image" id="gen-image" alt="生成的图片" hidden>
+            </div>
+            <div class="gen__gallery" id="gen-gallery" aria-label="最近的图"></div>
           </div>
         </div>
       </div>

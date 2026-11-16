@@ -38,6 +38,7 @@ import config
 import actions
 import gpu
 import icons
+import imagegen
 import memory
 import procs
 
@@ -329,6 +330,26 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 self._json(memory_payload())
             elif path == "/api/ollama/models":
                 self._json(ollama_models_payload())
+            elif path == "/api/image/status":
+                query = parse_qs(urlparse(self.path).query)
+                self._json(imagegen.status((query.get("id") or [""])[0]))
+            elif path == "/api/image/file":
+                query = parse_qs(urlparse(self.path).query)
+                name = unquote((query.get("name") or [""])[0])
+                target = imagegen.resolve_image(name)
+                if not target:
+                    self._error(HTTPStatus.NOT_FOUND, "没有这张图")
+                    return
+                ctype = "image/png" if target.suffix.lower() == ".png" else "image/jpeg"
+                self._send(HTTPStatus.OK, target.read_bytes(), ctype,
+                           cache="public, max-age=3600")
+            elif path == "/api/gallery":
+                query = parse_qs(urlparse(self.path).query)
+                try:
+                    limit = max(1, min(60, int((query.get("limit") or ["12"])[0])))
+                except ValueError:
+                    limit = 12
+                self._json({"images": imagegen.gallery(limit)})
             elif path == "/api/icon":
                 self._icon()
             elif path == "/api/health":
@@ -383,6 +404,8 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 result = handler(key)
                 result["key"] = key
                 self._json(result)
+            elif path == "/api/image/generate":
+                self._json(imagegen.start(payload))
             elif path == "/api/unload":
                 keys = payload.get("keys") or []
                 if not isinstance(keys, list):
@@ -495,3 +518,5 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+

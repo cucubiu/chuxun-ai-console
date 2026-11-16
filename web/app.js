@@ -24,6 +24,17 @@ const els = {
   stageFocus: document.getElementById("stage-focus"),
   stageLoad: document.getElementById("stage-load"),
   ctxmenu: document.getElementById("ctxmenu"),
+  stageTabs: document.getElementById("stage-tabs"),
+  genPanel: document.getElementById("gen-panel"),
+  genPrompt: document.getElementById("gen-prompt"),
+  genSize: document.getElementById("gen-size"),
+  genHires: document.getElementById("gen-hires"),
+  genEngine: document.getElementById("gen-engine"),
+  genRun: document.getElementById("gen-run"),
+  genStatus: document.getElementById("gen-status"),
+  genEmpty: document.getElementById("gen-empty"),
+  genImage: document.getElementById("gen-image"),
+  genGallery: document.getElementById("gen-gallery"),
   stageIcon: document.getElementById("stage-icon"),
   stageTitle: document.getElementById("stage-title"),
   stageSub: document.getElementById("stage-sub"),
@@ -353,6 +364,9 @@ function stageDefaultWidth() {
 }
 
 let stageStartingKey = null;
+let stageView = "web";
+let genJobId = null;
+let genBusy = false;
 let prevDashWidth = null;
 
 function loadFrame(service, online) {
@@ -505,6 +519,123 @@ async function railUnload(key) {
   }
 }
 
+function applyStageView(view) {
+  stageView = view;
+  els.stage.dataset.view = view;
+  for (const tab of els.stageTabs.children) {
+    tab.classList.toggle("is-active", tab.dataset.view === view);
+  }
+  if (view === "web") {
+    const service = serviceMap.get(stageKey);
+    if (service) updateStageContent(service);
+  }
+}
+
+function setGenStatus(text, isError = false) {
+  els.genStatus.textContent = text;
+  els.genStatus.classList.toggle("is-error", isError);
+}
+
+function showGenerated(url) {
+  if (!url) return;
+  els.genEmpty.hidden = true;
+  els.genImage.classList.add("is-visible");
+  els.genImage.src = `${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`;
+}
+
+async function loadGallery() {
+  try {
+    const response = await fetch("/api/gallery?limit=12", { cache: "no-store" });
+    const data = await response.json();
+    els.genGallery.innerHTML = "";
+    for (const item of data.images || []) {
+      const thumb = document.createElement("img");
+      thumb.className = "gen__thumb";
+      thumb.src = item.url;
+      thumb.alt = item.name;
+      thumb.title = item.name;
+      thumb.loading = "lazy";
+      thumb.addEventListener("click", () => showGenerated(item.url));
+      els.genGallery.append(thumb);
+    }
+    if ((data.images || []).length && !els.genImage.classList.contains("is-visible")) {
+      showGenerated(data.images[0].url);
+    }
+  } catch {
+    /* 画廊失败不影响生图 */
+  }
+}
+
+function currentGenParams() {
+  const size = els.genSize.querySelector(".chip.is-active");
+  return {
+    prompt: els.genPrompt.value.trim(),
+    width: Number(size?.dataset.w || 1024),
+    height: Number(size?.dataset.h || 1024),
+    engine: els.genEngine.value,
+    hires: els.genHires.checked,
+  };
+}
+
+async function startGeneration() {
+  if (genBusy) return;
+  const params = currentGenParams();
+  if (!params.prompt) {
+    setGenStatus("先写一句英文提示词（中文也可以先写，我帮你翻）", true);
+    els.genPrompt.focus();
+    return;
+  }
+  genBusy = true;
+  els.genRun.disabled = true;
+  setGenStatus("提交中…");
+  try {
+    const result = await postJson("/api/image/generate", params);
+    if (!result.ok) throw new Error(result.message || "提交失败");
+    genJobId = result.id;
+    pollGeneration();
+  } catch (error) {
+    setGenStatus(`提交失败：${error.message}`, true);
+    genBusy = false;
+    els.genRun.disabled = false;
+  }
+}
+
+async function pollGeneration() {
+  if (!genJobId) return;
+  try {
+    const response = await fetch(`/api/image/status?id=${encodeURIComponent(genJobId)}`,
+      { cache: "no-store" });
+    const data = await response.json();
+    if (!data.ok) throw new Error(data.message || "状态查询失败");
+    const job = data.job;
+    setGenStatus(job.message || "生成中…");
+    if (job.state === "done") {
+      genJobId = null;
+      genBusy = false;
+      els.genRun.disabled = false;
+      if (job.url) showGenerated(job.url);
+      toast(job.message || "出图完成", "ok");
+      loadGallery();
+      refresh();
+      return;
+    }
+    if (job.state === "error") {
+      genJobId = null;
+      genBusy = false;
+      els.genRun.disabled = false;
+      setGenStatus(job.message || "生成失败", true);
+      toast(job.message || "生成失败", "error");
+      return;
+    }
+    setTimeout(pollGeneration, 1500);
+  } catch (error) {
+    genJobId = null;
+    genBusy = false;
+    els.genRun.disabled = false;
+    setGenStatus(`查询失败：${error.message}`, true);
+  }
+}
+
 function switchStage(key, starting = false) {
   const service = serviceMap.get(key);
   if (!service) return;
@@ -512,6 +643,15 @@ function switchStage(key, starting = false) {
   els.stageIcon.innerHTML = svgIcon(key);
   els.stageTitle.textContent = service.name;
   els.stageSub.textContent = service.ui.replace(/^https?:\/\//, "");
+
+  const isComfy = key === "comfyui";
+  els.stageTabs.hidden = !isComfy;
+  if (isComfy) {
+    applyStageView("gen");
+    loadGallery();
+  } else {
+    delete els.stage.dataset.view;
+  }
 
   if (starting) {
     els.stageState.textContent = "启动中";
@@ -548,6 +688,8 @@ function openStage(key, starting = false) {
 
 function closeStage() {
   stageKey = null;
+  delete els.stage.dataset.view;
+  els.stageTabs.hidden = true;
   els.stage.hidden = true;
   els.splitter.hidden = true;
   els.app.dataset.stage = "closed";
@@ -659,6 +801,15 @@ window.addEventListener("resize", () => {
 });
 
 els.stageClose.addEventListener("click", closeStage);
+for (const tab of els.stageTabs.children) {
+  tab.addEventListener("click", () => applyStageView(tab.dataset.view));
+}
+els.genSize.addEventListener("click", (event) => {
+  const chip = event.target.closest(".chip");
+  if (!chip) return;
+  for (const item of els.genSize.children) item.classList.toggle("is-active", item === chip);
+});
+els.genRun.addEventListener("click", startGeneration);
 els.stageFocus.addEventListener("click", toggleFocus);
 els.stageLoad.addEventListener("click", loadStagedService);
 els.stageReload.addEventListener("click", reloadStage);
@@ -1241,6 +1392,7 @@ initTheme();
 syncArtSize();
 syncArtScroll();
 startLoop();
+
 
 
 

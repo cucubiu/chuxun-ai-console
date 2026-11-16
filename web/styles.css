@@ -1785,3 +1785,158 @@ body[data-art="on"] .art-hint { opacity: 1; }
 .ctxmenu__item:hover { background: var(--surface-2); color: var(--accent); }
 .ctxmenu__item[data-danger="1"] { color: var(--down); }
 .ctxmenu__item[data-danger="1"]:hover { background: rgba(239, 68, 68, 0.12); color: var(--down); }
+
+/* ---------------- 生图面板 ---------------- */
+.stage__tabs {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  margin-left: 4px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-2);
+}
+
+.stage__tabs[hidden] { display: none; }
+
+.stage__tab {
+  padding: 3px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-mute);
+  font-family: var(--sans);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.stage__tab.is-active { background: var(--accent-soft); color: var(--accent); }
+
+.gen {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: none;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.stage[data-view="gen"] .gen { display: flex; }
+.stage[data-view="gen"] .stage__body iframe,
+.stage[data-view="gen"] .stage__placeholder { display: none; }
+
+.gen__form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.gen__label { font-size: 11px; color: var(--text-mute); }
+
+#gen-prompt {
+  width: 100%;
+  min-height: 68px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--bg-soft);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.6;
+  resize: vertical;
+}
+
+#gen-prompt:focus { outline: none; border-color: var(--accent); }
+
+.gen__row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.gen__chips { display: flex; gap: 6px; }
+
+.chip {
+  padding: 3px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-dim);
+  font-family: var(--sans);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.chip.is-active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+
+.gen__check { display: flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--text-dim); }
+
+.gen__select {
+  padding: 4px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--bg-soft);
+  color: var(--text);
+  font-size: 11.5px;
+}
+
+.gen__status { margin: 0; font-family: var(--mono); font-size: 11px; color: var(--text-mute); }
+.gen__status.is-error { color: var(--down); }
+
+.gen__viewport {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 16px;
+  background:
+    repeating-conic-gradient(var(--bg-soft) 0% 25%, transparent 0% 50%) 50% / 20px 20px;
+}
+
+.gen__empty { color: var(--text-mute); font-size: 12.5px; line-height: 1.9; text-align: center; }
+
+.gen__image {
+  display: none;
+  max-width: 100%;
+  max-height: calc(100% - 4px);
+  border-radius: 8px;
+  object-fit: contain;
+  box-shadow: 0 20px 50px -24px rgba(0, 0, 0, 0.65);
+}
+
+.gen__image.is-visible { display: block; }
+
+.gen__gallery {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+  min-height: 86px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+  overflow-x: auto;
+}
+
+.gen__gallery:empty::before {
+  content: "最近生成的图会排在这里";
+  align-self: center;
+  font-size: 11px;
+  color: var(--text-mute);
+}
+
+.gen__thumb {
+  width: 64px;
+  height: 64px;
+  flex: 0 0 64px;
+  object-fit: cover;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.gen__thumb:hover { border-color: var(--accent); }
+

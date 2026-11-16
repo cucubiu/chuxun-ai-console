@@ -1,0 +1,413 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""生图任务：ComfyUI 工作流 + 后台队列
+
+工作流与踩坑结论来自工作台（D:\\AI\\agent\\server.py 的 generate_image），这里重写成
+独立模块，给控制台用：
+  · Z-Image Turbo：8 步、cfg 1，默认引擎
+  · SDXL Juggernaut：24 步，写实向
+  · 高清修复走潜空间放大，像素上限 1536×1536（gfx1030 超了会原生崩）
+  · 出图前先卸 Ollama 模型；出图后让 ComfyUI 释放缓存，避免之后加载 9B 撞爆 16GB
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+import urllib.error
+import urllib.request
+import uuid
+from pathlib import Path
+
+import actions
+
+COMFY = "http://127.0.0.1:8188"
+OLLAMA = "http://127.0.0.1:11434"
+OUTPUT_DIR = Path(r"D:\AI\ComfyUI\output")
+
+HIRES_MAX_PIXELS = 1536 * 1536
+SDXL_NEG = ("lowres, blurry, bad anatomy, extra fingers, extra limbs, watermark, text, "
+            "signature, jpeg artifacts, oversaturated")
+
+JOBS: dict[str, dict] = {}
+LOCK = threading.Lock()
+_last_engine = {"name": None}
+
+
+# ---------------------------------------------------------------- HTTP
+def _request(url: str, payload: dict | None = None, timeout: float = 20) -> dict:
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read()
+    if not raw:
+        return {}
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return {}
+
+
+def _comfy_post(path: str, payload: dict, timeout: float = 60) -> dict:
+    return _request(COMFY + path, payload, timeout)
+
+
+def _comfy_get(path: str, timeout: float = 20) -> dict:
+    return _request(COMFY + path, None, timeout)
+
+
+def comfy_alive(timeout: float = 3) -> bool:
+    try:
+        with urllib.request.urlopen(COMFY + "/system_stats", timeout=timeout) as resp:
+            resp.read(64)
+        return True
+    except (OSError, urllib.error.URLError):
+        return False
+
+
+def comfy_free() -> None:
+    try:
+        _comfy_post("/free", {"unload_models": True, "free_memory": True}, timeout=30)
+    except (OSError, urllib.error.URLError):
+        pass
+
+
+# ---------------------------------------------------------------- 模型
+def pick_zimage():
+    try:
+        unet = _comfy_get("/object_info/UNETLoader")["UNETLoader"]["input"]["required"]["unet_name"][0]
+        clip = _comfy_get("/object_info/CLIPLoader")["CLIPLoader"]["input"]["required"]["clip_name"][0]
+        vae = _comfy_get("/object_info/VAELoader")["VAELoader"]["input"]["required"]["vae_name"][0]
+    except (OSError, urllib.error.URLError, KeyError, IndexError, TypeError):
+        return None
+    if "z_image_turbo_bf16.safetensors" not in unet:
+        return None
+    if "qwen_3_4b.safetensors" not in clip:
+        return None
+    if "ae.safetensors" not in vae:
+        return None
+    return ("z_image_turbo_bf16.safetensors", "qwen_3_4b.safetensors", "ae.safetensors")
+
+
+def pick_checkpoint() -> str:
+    try:
+        info = _comfy_get("/object_info/CheckpointLoaderSimple")
+        names = info["CheckpointLoaderSimple"]["input"]["required"]["ckpt_name"][0]
+        for pref in ("Juggernaut-XL_v9.safetensors", "sd_xl_base_1.0.safetensors"):
+            if pref in names:
+                return pref
+        return names[0] if names else ""
+    except (OSError, urllib.error.URLError, KeyError, IndexError, TypeError):
+        return ""
+
+
+def engines_available() -> dict:
+    zi = pick_zimage() if comfy_alive() else None
+    ck = pick_checkpoint() if comfy_alive() else ""
+    return {"zimage": bool(zi), "sdxl": bool(ck)}
+
+
+# ---------------------------------------------------------------- 工作流
+def _r8(value: float) -> int:
+    return max(64, int(round(float(value) / 8.0) * 8))
+
+
+def _hires_dims(w: int, h: int, scale: float) -> tuple[int, int]:
+    W, H = _r8(w * scale), _r8(h * scale)
+    if W * H > HIRES_MAX_PIXELS:
+        k = (HIRES_MAX_PIXELS / float(W * H)) ** 0.5
+        W, H = _r8(W * k), _r8(H * k)
+    return max(_r8(w), W), max(_r8(h), H)
+
+
+def _wf_sdxl(ckpt: str, prompt: str, w: int, h: int, seed: int,
+             hires: bool = True, scale: float = 1.5, denoise: float = 0.45, steps: int = 24):
+    wf = {
+        "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": ckpt}},
+        "5": {"class_type": "EmptyLatentImage", "inputs": {"width": w, "height": h, "batch_size": 1}},
+        "6": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["4", 1]}},
+        "7": {"class_type": "CLIPTextEncode", "inputs": {"text": SDXL_NEG, "clip": ["4", 1]}},
+        "3": {"class_type": "KSampler", "inputs": {
+            "seed": seed, "steps": steps, "cfg": 6.0, "sampler_name": "dpmpp_2m",
+            "scheduler": "karras", "denoise": 1.0, "model": ["4", 0],
+            "positive": ["6", 0], "negative": ["7", 0], "latent_image": ["5", 0]}},
+        "8": {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": ["4", 2]}},
+        "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": "console-sdxl", "images": ["8", 0]}},
+    }
+    out_w, out_h = w, h
+    if hires:
+        out_w, out_h = _hires_dims(w, h, scale)
+        wf["10"] = {"class_type": "LatentUpscale", "inputs": {
+            "upscale_method": "bislerp", "width": out_w, "height": out_h,
+            "crop": "disabled", "samples": ["3", 0]}}
+        wf["11"] = {"class_type": "KSampler", "inputs": {
+            "seed": (seed + 1) % 2147483647, "steps": max(12, steps // 2), "cfg": 6.0,
+            "sampler_name": "dpmpp_2m", "scheduler": "karras", "denoise": denoise,
+            "model": ["4", 0], "positive": ["6", 0], "negative": ["7", 0],
+            "latent_image": ["10", 0]}}
+        wf["8"]["inputs"]["samples"] = ["11", 0]
+    return wf, out_w, out_h
+
+
+def _wf_zimage(unet: str, clip: str, vae: str, prompt: str, w: int, h: int, seed: int,
+               hires: bool = True, scale: float = 1.5, denoise: float = 0.4, steps: int = 8):
+    wf = {
+        "30": {"class_type": "CLIPLoader", "inputs": {"clip_name": clip, "type": "lumina2", "device": "default"}},
+        "29": {"class_type": "VAELoader", "inputs": {"vae_name": vae}},
+        "28": {"class_type": "UNETLoader", "inputs": {"unet_name": unet, "weight_dtype": "default"}},
+        "27": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["30", 0]}},
+        "33": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["27", 0]}},
+        "13": {"class_type": "EmptySD3LatentImage", "inputs": {"width": w, "height": h, "batch_size": 1}},
+        "11": {"class_type": "ModelSamplingAuraFlow", "inputs": {"shift": 3, "model": ["28", 0]}},
+        "3": {"class_type": "KSampler", "inputs": {
+            "seed": seed, "steps": steps, "cfg": 1.0, "sampler_name": "res_multistep",
+            "scheduler": "simple", "denoise": 1.0, "model": ["11", 0],
+            "positive": ["27", 0], "negative": ["33", 0], "latent_image": ["13", 0]}},
+        "8": {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": ["29", 0]}},
+        "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": "console-zimage", "images": ["8", 0]}},
+    }
+    out_w, out_h = w, h
+    if hires:
+        out_w, out_h = _hires_dims(w, h, scale)
+        wf["20"] = {"class_type": "LatentUpscale", "inputs": {
+            "upscale_method": "bislerp", "width": out_w, "height": out_h,
+            "crop": "disabled", "samples": ["3", 0]}}
+        wf["21"] = {"class_type": "KSampler", "inputs": {
+            "seed": (seed + 1) % 2147483647, "steps": max(6, steps - 2), "cfg": 1.0,
+            "sampler_name": "res_multistep", "scheduler": "simple", "denoise": denoise,
+            "model": ["11", 0], "positive": ["27", 0], "negative": ["33", 0],
+            "latent_image": ["20", 0]}}
+        wf["8"]["inputs"]["samples"] = ["21", 0]
+    return wf, out_w, out_h
+
+
+# ---------------------------------------------------------------- 任务
+def _update(job: dict, **fields) -> None:
+    with LOCK:
+        job.update(fields)
+        job["updated"] = time.time()
+
+
+def _free_ollama_vram(job: dict) -> None:
+    models = actions.ollama_models()
+    names = [m.get("name") for m in models if m.get("name")]
+    if not names:
+        return
+    _update(job, message="先把 Ollama 的模型请出显存…")
+    actions.ollama_unload(names)
+    # 等它真的卸载完，别只睡两秒就提交
+    for _ in range(20):
+        if not actions.ollama_models():
+            break
+        time.sleep(1)
+
+
+def _ensure_comfy(job: dict) -> bool:
+    if comfy_alive(2):
+        return True
+    _update(job, message="启动 ComfyUI（冷启动约 1 分钟）…")
+    actions.load_service("comfyui")
+    deadline = time.time() + 240
+    while time.time() < deadline:
+        if comfy_alive(2):
+            return True
+        time.sleep(2)
+    return False
+
+
+def _submit_and_wait(wf: dict, job: dict, timeout: float = 420) -> tuple[str | None, str | None]:
+    response = _comfy_post("/prompt", {"prompt": wf})
+    prompt_id = response.get("prompt_id")
+    if not prompt_id:
+        return None, f"ComfyUI 拒绝了任务：{json.dumps(response, ensure_ascii=False)[:300]}"
+
+    started = time.time()
+    last_check = started
+    dead = 0
+    while time.time() - started < timeout:
+        time.sleep(1.5)
+        try:
+            history = _comfy_get(f"/history/{prompt_id}")
+        except (OSError, urllib.error.URLError):
+            history = {}
+
+        if prompt_id in history:
+            outputs = history[prompt_id].get("outputs", {})
+            for node in outputs.values():
+                for image in node.get("images", []):
+                    return image.get("filename"), None
+            return None, "画完了但没拿到文件名（去 output 目录看看）"
+
+        elapsed = time.time() - started
+        _update(job, elapsed=round(elapsed, 1), message=f"生成中… {elapsed:.0f}s")
+        if time.time() - last_check > 15:
+            last_check = time.time()
+            dead = 0 if comfy_alive(2) else dead + 1
+            if dead >= 2:
+                return None, "ComfyUI 中途崩了（多半是显存不够）。把分辨率调小一档再试。"
+    return None, f"等了 {timeout:.0f} 秒还没画完"
+
+
+def _run_job(job: dict, params: dict) -> None:
+    try:
+        _update(job, state="running", message="准备中…")
+        _free_ollama_vram(job)
+
+        if not _ensure_comfy(job):
+            _update(job, state="error", message="ComfyUI 没能启动（看 D:\\AI\\console\\logs\\comfyui.log）")
+            return
+
+        engines = engines_available()
+        engine = params["engine"]
+        if engine == "auto":
+            engine = "zimage" if engines["zimage"] else ("sdxl" if engines["sdxl"] else "")
+        if engine == "zimage" and not engines["zimage"]:
+            _update(job, state="error", message="Z-Image 模型不全（需要 z_image_turbo_bf16 / qwen_3_4b / ae）")
+            return
+        if engine == "sdxl" and not engines["sdxl"]:
+            _update(job, state="error", message="checkpoints 里没有可用的 SDXL 模型")
+            return
+        if not engine:
+            _update(job, state="error", message="既没有 Z-Image 也没有 SDXL 模型")
+            return
+
+        if _last_engine["name"] != engine:
+            _update(job, message="清空 ComfyUI 旧缓存…")
+            comfy_free()
+        _last_engine["name"] = engine
+
+        if engine == "zimage":
+            unet, clip, vae = pick_zimage()
+            wf, out_w, out_h = _wf_zimage(
+                unet, clip, vae, params["prompt"], params["width"], params["height"],
+                params["seed"], params["hires"])
+            label = "Z-Image Turbo"
+        else:
+            wf, out_w, out_h = _wf_sdxl(
+                pick_checkpoint(), params["prompt"], params["width"], params["height"],
+                params["seed"], params["hires"])
+            label = "SDXL"
+
+        _update(job, engine=engine, size=f"{out_w}×{out_h}", message="排队中…")
+        filename, error = _submit_and_wait(wf, job)
+        if error:
+            _update(job, state="error", message=error)
+            return
+
+        comfy_free()
+        _update(
+            job,
+            state="done",
+            image=filename,
+            message=f"完成：{label} · {out_w}×{out_h}"
+                    + ("（含高清修复）" if params["hires"] else "")
+                    + f" · {job.get('elapsed', 0):.0f}s · 显存已释放",
+            finished=time.time(),
+        )
+    except Exception as exc:  # noqa: BLE001 - 任务线程兜底
+        _update(job, state="error", message=f"出错：{exc}")
+
+
+def start(payload: dict) -> dict:
+    prompt = (payload.get("prompt") or "").strip()
+    if not prompt:
+        return {"ok": False, "message": "提示词不能为空"}
+    if not any("a" <= ch.lower() <= "z" for ch in prompt):
+        return {"ok": False, "message": "提示词请用英文（中文可以先描述给我，我帮你翻）"}
+
+    try:
+        width = int(payload.get("width") or 1024)
+        height = int(payload.get("height") or 1024)
+    except (TypeError, ValueError):
+        width = height = 1024
+    width = max(512, min(1024, _r8(width)))
+    height = max(512, min(1024, _r8(height)))
+
+    seed = payload.get("seed")
+    try:
+        seed = int(seed) if seed not in (None, "", 0) else 0
+    except (TypeError, ValueError):
+        seed = 0
+    seed = seed or int(time.time() * 1000) % 2147483647
+
+    params = {
+        "prompt": prompt,
+        "width": width,
+        "height": height,
+        "engine": (payload.get("engine") or "auto").lower(),
+        "hires": bool(payload.get("hires", True)),
+        "seed": seed,
+    }
+
+    with LOCK:
+        for job in JOBS.values():
+            if job["state"] in ("queued", "running"):
+                return {"ok": False, "message": f"还有一个任务在跑（{job['params']['prompt'][:24]}…）"}
+        job_id = uuid.uuid4().hex[:10]
+        job = {
+            "id": job_id,
+            "state": "queued",
+            "message": "排队中…",
+            "params": params,
+            "created": time.time(),
+            "updated": time.time(),
+            "elapsed": 0,
+            "image": None,
+        }
+        JOBS[job_id] = job
+
+    threading.Thread(target=_run_job, args=(job, params), daemon=True).start()
+    return {"ok": True, "id": job_id, "job": public(job)}
+
+
+def public(job: dict) -> dict:
+    return {
+        "id": job["id"],
+        "state": job["state"],
+        "message": job.get("message"),
+        "image": job.get("image"),
+        "url": f"/api/image/file?name={job['image']}" if job.get("image") else None,
+        "elapsed": job.get("elapsed", 0),
+        "engine": job.get("engine"),
+        "size": job.get("size"),
+        "params": {k: v for k, v in job["params"].items() if k != "prompt"},
+    }
+
+
+def status(job_id: str) -> dict:
+    job = JOBS.get(job_id)
+    if not job:
+        return {"ok": False, "message": "没有这个任务"}
+    return {"ok": True, "job": public(job)}
+
+
+def gallery(limit: int = 12) -> list[dict]:
+    try:
+        files = [p for p in OUTPUT_DIR.iterdir() if p.suffix.lower() in (".png", ".jpg", ".webp")]
+    except OSError:
+        return []
+    files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    out = []
+    for path in files[:limit]:
+        stat = path.stat()
+        out.append({
+            "name": path.name,
+            "url": f"/api/image/file?name={path.name}",
+            "mtime": stat.st_mtime,
+            "size": stat.st_size,
+        })
+    return out
+
+
+def resolve_image(name: str) -> Path | None:
+    """只允许 output 目录下的文件，防目录穿越。"""
+    if not name or "/" in name or "\\" in name or ".." in name:
+        return None
+    path = (OUTPUT_DIR / name).resolve()
+    try:
+        path.relative_to(OUTPUT_DIR.resolve())
+    except ValueError:
+        return None
+    return path if path.is_file() else None
+

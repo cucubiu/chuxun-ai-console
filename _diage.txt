@@ -1,0 +1,21 @@
+Traceback (most recent call last):
+  File "D:\AI\console\_diag.py", line 7, in <module>
+    t0=time.time(); imagegen.comfy_free(); print("free:", round(time.time()-t0,1))
+                    ^^^^^^^^^^^^^^^^^^^^^
+  File "D:\AI\console\imagegen.py", line 65, in comfy_free
+    _comfy_post("/free", {"unload_models": True, "free_memory": True}, timeout=30)
+  File "D:\AI\console\imagegen.py", line 47, in _comfy_post
+    return _request(COMFY + path, payload, timeout)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\AI\console\imagegen.py", line 43, in _request
+    return json.loads(resp.read().decode("utf-8"))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\chuxun\AppData\Local\Programs\Python\Python312\Lib\json\__init__.py", line 346, in loads
+    return _default_decoder.decode(s)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\chuxun\AppData\Local\Programs\Python\Python312\Lib\json\decoder.py", line 338, in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\chuxun\AppData\Local\Programs\Python\Python312\Lib\json\decoder.py", line 356, in raw_decode
+    raise JSONDecodeError("Expecting value", s, err.value) from None
+json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)
