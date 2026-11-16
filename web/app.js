@@ -52,6 +52,7 @@ const els = {
   genSeed: document.getElementById("gen-seed"),
   genSeedRandom: document.getElementById("gen-seed-random"),
   genReverse: document.getElementById("gen-reverse"),
+  genTranslate: document.getElementById("gen-translate"),
   genFile: document.getElementById("gen-file"),
   genDelete: document.getElementById("gen-delete"),
   genDownload: document.getElementById("gen-download"),
@@ -1414,14 +1415,56 @@ function currentGenParams() {
   };
 }
 
+async function translateToEnglish({ silent = false } = {}) {
+  const text = els.genPrompt.value.trim();
+  if (!text) {
+    if (!silent) showNotice("先写提示词", "error");
+    return null;
+  }
+  setGenStatus("翻译中…（需要本机 Ollama 模型）");
+  try {
+    const result = await postJson("/api/image/translate", { prompt: text });
+    if (!result.ok) {
+      setGenStatus(result.message, true);
+      if (!silent) showNotice(result.message, "error");
+      return null;
+    }
+    els.genPrompt.value = result.prompt;
+    setGenStatus(`已译成英文（${result.model}），可以直接生成`);
+    return result.prompt;
+  } catch (error) {
+    const message = `翻译失败：${error.message}`;
+    setGenStatus(message, true);
+    if (!silent) showNotice(message, "error");
+    return null;
+  }
+}
+
 async function startGeneration() {
   if (genBusy) return;
-  const params = currentGenParams();
-  if (!params.prompt) {
-    setGenStatus("先写一句英文提示词（中文也可以先写，我帮你翻）", true);
+  let prompt = els.genPrompt.value.trim();
+  if (!prompt) {
+    setGenStatus("先写提示词（中文会自动翻译成英文）", true);
     els.genPrompt.focus();
     return;
   }
+
+  if (!/[A-Za-z]/.test(prompt)) {
+    genBusy = true;
+    els.genRun.disabled = true;
+    els.genProgress.hidden = false;
+    setGenStatus("中文提示词，先自动翻译成英文…");
+    const translated = await translateToEnglish({ silent: true });
+    if (!translated) {
+      genBusy = false;
+      els.genRun.disabled = false;
+      els.genProgress.hidden = true;
+      return;
+    }
+    prompt = els.genPrompt.value.trim();
+  }
+
+  const params = { ...currentGenParams(), prompt };
   genBusy = true;
   els.genRun.disabled = true;
   els.genProgress.hidden = false;
@@ -1787,6 +1830,7 @@ els.genSeedRandom.addEventListener("click", () => {
   els.genSeed.value = String(Math.floor(Math.random() * 2147483647));
 });
 els.genReverse.addEventListener("click", () => els.genFile.click());
+els.genTranslate.addEventListener("click", () => translateToEnglish());
 els.genFile.addEventListener("change", () => reverseFromFile(els.genFile.files[0]));
 
 els.chatFile.addEventListener("click", () => els.chatFileInput.click());
@@ -2590,6 +2634,7 @@ initTheme();
 syncArtSize();
 syncArtScroll();
 startLoop();
+
 
 
 

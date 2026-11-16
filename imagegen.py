@@ -625,3 +625,74 @@ def zip_images(names: list[str]) -> tuple[bytes | None, str | None]:
             archive.write(path, arcname=path.name)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     return buffer.getvalue(), f"console-images-{stamp}.zip"
+
+# ---------------------------------------------------------------- 提示词翻译
+OLLAMA_API = "http://127.0.0.1:11434"
+TRANSLATE_PROMPT = (
+    "Translate the user's Chinese text-to-image prompt into natural English. "
+    "Keep visual details, style and camera words. Output ONLY the English prompt, "
+    "no quotes, no explanations."
+)
+
+
+def _ollama_json(path: str, payload: dict | None = None, timeout: float = 90) -> dict:
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    req = urllib.request.Request(
+        OLLAMA_API + path, data=data,
+        headers={"Content-Type": "application/json"},
+        method="POST" if payload is not None else "GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = ""
+        try:
+            detail = exc.read().decode("utf-8", "replace")[:200]
+        except OSError:
+            pass
+        raise RuntimeError(f"Ollama HTTP {exc.code} {detail}") from exc
+
+
+def _translate_model() -> str | None:
+    """优先用已加载的 qwen，其次 4b（快、省显存），再其次 9b。"""
+    try:
+        loaded = [m.get("name") for m in (_ollama_json("/api/ps", timeout=3).get("models") or [])]
+        for name in loaded:
+            if name and "qwen" in name:
+                return name
+    except (OSError, ValueError, RuntimeError, urllib.error.URLError):
+        pass
+    try:
+        tags = [m.get("name") for m in (_ollama_json("/api/tags", timeout=5).get("models") or [])]
+    except (OSError, ValueError, RuntimeError, urllib.error.URLError):
+        return None
+    for preferred in ("qwen3.5:4b", "qwen3.5:4b-bot", "qwen3.5:9b", "qwen3.5:9b-bot"):
+        if preferred in tags:
+            return preferred
+    return next((name for name in tags if name and "qwen" in name), None)
+
+
+def translate(prompt: str) -> dict:
+    """中→英（可选能力）：依赖本机 Ollama 里的 qwen 模型；没有就明确告诉用户。"""
+    text = (prompt or "").strip()
+    if not text:
+        return {"ok": False, "message": "提示词为空"}
+    model = _translate_model()
+    if not model:
+        return {"ok": False, "message": "本机没有可用的翻译模型（需要 Ollama 的 qwen），请手动翻译成英文"}
+    payload = {
+        "model": model,
+        "stream": False,
+        "think": False,
+        "messages": [{"role": "user", "content": f"{TRANSLATE_PROMPT}\n\n{text}"}],
+        "options": {"temperature": 0.1, "num_predict": 400},
+    }
+    try:
+        data = _ollama_json("/api/chat", payload, timeout=120)
+    except (OSError, ValueError, RuntimeError, urllib.error.URLError) as exc:
+        return {"ok": False, "message": f"翻译失败：{exc}"}
+    result = ((data.get("message") or {}).get("content") or "").strip()
+    result = result.strip('"').strip("'").strip("`").strip()
+    if not result:
+        return {"ok": False, "message": "翻译模型没有输出"}
+    return {"ok": True, "prompt": result, "model": model}
