@@ -240,6 +240,13 @@
               <div class="bot__badges" id="bot-badges"></div>
             </div>
 
+            <div class="bot__cloud" id="bot-model-row" hidden>
+              <span class="gen__label">对话模型：</span>
+              <select class="gen__select" id="bot-model-select" title="这个 provider 上真正可用的模型"></select>
+              <button class="btn btn--sm" id="bot-model-apply" type="button">切换模型</button>
+              <span class="gen__hint" id="bot-model-hint">只改 AstrBot 的 provider 模型，不动其它配置</span>
+            </div>
+
             <div class="bot__modes" id="bot-modes">
               <button class="bot-mode" data-mode="9b" type="button">
                 <strong>聊天模式 9B</strong>
@@ -251,7 +258,7 @@
               </button>
             </div>
 
-            <div class="bot__cloud">
+            <div class="bot__cloud" id="bot-cloud-row">
               <span class="gen__label">云端：</span>
               <select class="gen__select" id="bot-cloud-select" title="云端 provider"></select>
               <button class="btn btn--sm" id="bot-cloud-go" type="button">切到云端</button>

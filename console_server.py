@@ -44,6 +44,7 @@ import icons
 import imagegen
 import memory
 import procs
+import profile
 
 STARTED_AT = time.time()
 
@@ -277,6 +278,7 @@ def status_payload() -> dict:
     return {
         "ts": time.time(),
         "version": config.CONSOLE_VERSION,
+        "profile": profile.NAME,
         "uptime_s": round(time.time() - STARTED_AT),
         "host": {
             "name": socket.gethostname(),
@@ -350,6 +352,8 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 self._json(cloud.status((query.get("id") or [""])[0]))
             elif path == "/api/bot/info":
                 self._json(bot.info())
+            elif path == "/api/bot/models":
+                self._json(bot.models())
             elif path == "/api/bot/logs":
                 query = parse_qs(urlparse(self.path).query)
                 self._json(bot.logs((query.get("lines") or ["40"])[0]))
@@ -448,6 +452,12 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 self._json(chat.start_stream(payload.get("model") or "", payload.get("messages") or []))
             elif path == "/api/bot/mode":
                 self._json(bot.switch_mode((payload.get("mode") or "").lower()))
+            elif path == "/api/bot/model":
+                self._json(bot.set_model(
+                    payload.get("model") or "",
+                    payload.get("source_id") or None,
+                    bool(payload.get("dry_run")),
+                ))
             elif path == "/api/bot/warm":
                 self._json(bot.warm())
             elif path == "/api/bot/clear":

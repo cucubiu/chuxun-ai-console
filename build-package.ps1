@@ -16,7 +16,10 @@
 [CmdletBinding()]
 param(
     [string]$OutDir = "D:\AI\console-dist",
-    [switch]$NoDeps
+    [switch]$NoDeps,
+    # self = 自用（模式卡、D:\AI 绝对路径照旧）；portable = 打包给别人（不预设模型、路径靠 settings.json）
+    [ValidateSet("self", "portable")]
+    [string]$Profile = "self"
 )
 
 $ErrorActionPreference = "Stop"
@@ -79,6 +82,20 @@ $target = Join-Path $OutDir $Name
 $exe = Join-Path $target "$Name.exe"
 if (-not (Test-Path $exe)) { throw "打包后找不到 $exe" }
 
+# 档位标记：程序启动时按它决定「自用」还是「给别人」的界面与路径策略
+Set-Content -LiteralPath (Join-Path $target "profile.txt") -Value $Profile -Encoding ascii
+Write-Host "      档位：$Profile"
+
+if ($Profile -eq "portable") {
+    $sample = @"
+{
+  "_说明": "把下面的路径改成你机器上的真实路径，保存为同目录的 settings.json 后重启本程序",
+  "astrbot_root": "D:\\你的\\AstrBot-main"
+}
+"@
+    Set-Content -LiteralPath (Join-Path $target "settings.example.json") -Value $sample -Encoding utf8BOM
+}
+
 # ---------------------------------------------------------------- 4) 说明书 + 停止入口 + 体积
 $readme = @"
 本地 AI 控制台 v0.4.0 · 绿色包
@@ -116,6 +133,19 @@ $readme = @"
 重新打包
   在源码目录运行：powershell -ExecutionPolicy Bypass -File .\build-package.ps1
 "@
+if ($Profile -eq "portable") {
+    $readme += @"
+
+给别人用的这一份（portable 档）
+  1. 把 settings.example.json 复制成 settings.json，把 astrbot_root 改成你机器上
+     AstrBot 的安装目录（到包含 main.py 的那一层）
+  2. 重启本程序，机器人面板会自动读出你自己 AstrBot 配置里的对话 provider，
+     以及这条 provider 上真正可用的模型
+  3. 不预设「聊天模式 / 游戏模式」：换模型就用面板上的「对话模型」下拉，切换后
+     AstrBot 会自动重启生效
+"@
+}
+
 $readmePath = Join-Path $target "使用说明.txt"
 Set-Content -LiteralPath $readmePath -Value $readme -Encoding utf8BOM
 

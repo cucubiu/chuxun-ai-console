@@ -299,6 +299,22 @@ console/
 - 打包兼容：`config.py` 在 `sys.frozen` 时把前端目录指向 `sys._MEIPASS`，源码形态行为完全不变
 - 停止靠端口找 pid（`ports.owner_pid`），不按进程名猜
 
+### 自用档 / 打包档（profile）
+
+同一份代码、两个档，靠程序旁的 `profile.txt`（或环境变量 `CONSOLE_PROFILE`）区分，缺省 `self`：
+
+| 档 | 用途 | 差异 |
+|---|---|---|
+| `self` | 自己用 | 机器人面板显示「聊天模式 9B / 游戏模式 4B」两张预设卡；路径走 `config.py` 里的 `D:\AI\...` |
+| `portable` | 打包给别人 | 隐藏两张模式卡，换成「对话模型」下拉（列这条 provider 真实存在的模型）；AstrBot 目录必须写在 exe 旁的 `settings.json`，**不猜我们的路径** |
+
+```powershell
+build-package.ps1 -Profile self                            # -> D:\AI\console-dist
+build-package.ps1 -Profile portable -OutDir D:\AI\console-dist-public
+```
+
+后端配套：`bot.py` 不再假设 provider 叫 `qwen-bot`，而是按 `provider_sources` 的 `type` 找对话源；模型清单从 `/v1/models` 或 `/api/tags` 现取；切模型只改 `provider.model` 然后重启 AstrBot。接口新增 `GET /api/bot/models`、`POST /api/bot/model`（支持 `dry_run`）。
+
 ## 验收记录（2026-11-15 实测）
 
 | 检查项 | 结果 |
@@ -326,6 +342,8 @@ console/
 10. **`pip install` 在本机装不上 PyInstaller**：pip 的解包临时目录落进工作区后连 ACL 都读不出来（`Get-Acl` 报 unauthorized），pip 自己被 `Errno 13` 挡住。改用 `packaging/install_wheels.py` 自己下 wheel 解包，只用标准库，也不污染全局 site-packages。
 11. **重新打包前必须先停掉运行中的实例**：exe 在跑时 `_internal\*.dll` 被锁，PyInstaller 清理 dist 会 `WinError 5 拒绝访问`。`build-package.ps1` 现在会先 `--stop`，停不掉再按进程名强制结束。
 12. **VBScript 里 `sub` 是保留字**：拿它当变量名会让整个脚本解析失败，而 `wscript` 静默不报错——表现是「开机自启什么都没发生」。`autostart.vbs` 因此改名并用 `cscript` 复验过。
+13. **AstrBot 面板不能假设 provider 叫什么**：原来写死 `id=qwen-bot` / `source=ollama-local` / `qwen3.5:9b-bot`，换台机器必然报「配置里找不到」。现在按 `provider_sources.type` 里有没有 `chat_completion` 来找对话 provider（并跳过 `embedding`），模型清单现问 `/v1/models` 或 `/api/tags`。
+14. **打包档不能回退到自用的绝对路径**：`portable` 档下 `astrbot_root` 没配就直接报「还没配置 … 在 settings.json 里填」，而不是悄悄去读 `D:\AI\workspace\AstrBot-master`——否则在别人机器上会给出莫名其妙的错误。
 9. **冷启动重复点击**：ComfyUI 要 40~100 秒才监听端口，这期间端口是关的，重复点会拉起多个实例抢同一个端口。加了 `_STARTING` 冷却（180 秒）+ 端口检查。
 
 ## 下一步（P2）

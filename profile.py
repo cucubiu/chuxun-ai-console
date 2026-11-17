@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""运行档位：self（自用）/ portable（打包给别人用）
+
+一份代码两个档，判定顺序：
+  1. 环境变量 CONSOLE_PROFILE=self|portable
+  2. 程序旁的 profile.txt（build-package.ps1 -Profile portable 会写）
+  3. 缺省 self —— 开发和自用行为完全不变
+
+portable 档要填别人的路径时，放一个 settings.json 在同目录（exe 旁 / 仓库根）：
+  {"astrbot_root": "D:\\somewhere\\AstrBot", "comfyui_output": "..."}
+没填的键回退到 config.py 里的自用默认值，所以自用档不需要这个文件。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+SELF = "self"
+PORTABLE = "portable"
+
+
+def base_dir() -> Path:
+    """程序的「身边」目录：打包后是 exe 所在目录，源码运行是仓库目录。"""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent
+
+
+def marker_path() -> Path:
+    return base_dir() / "profile.txt"
+
+
+def settings_path() -> Path:
+    """settings.json 的位置；CONSOLE_SETTINGS 可以指到别处（测试/特殊部署用）。"""
+    override = (os.environ.get("CONSOLE_SETTINGS") or "").strip()
+    if override:
+        return Path(override).expanduser()
+    return base_dir() / "settings.json"
+
+
+def _resolve() -> str:
+    env = (os.environ.get("CONSOLE_PROFILE") or "").strip().lower()
+    if env in (SELF, PORTABLE):
+        return env
+    try:
+        text = marker_path().read_text(encoding="utf-8-sig").strip().lower()
+        if text in (SELF, PORTABLE):
+            return text
+    except OSError:
+        pass
+    return SELF
+
+
+NAME = _resolve()
+IS_PORTABLE = NAME == PORTABLE
+
+_settings: dict | None = None
+
+
+def settings() -> dict:
+    global _settings
+    if _settings is None:
+        try:
+            data = json.loads(settings_path().read_text(encoding="utf-8-sig"))
+            _settings = data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            _settings = {}
+    return _settings
+
+
+def get(key: str, default=None):
+    value = settings().get(key)
+    if value in (None, ""):
+        return default
+    return value
+
+
+def set_value(key: str, value) -> None:
+    """写回 settings.json（只在 portable 档由首次配置用）。"""
+    global _settings
+    data = dict(settings())
+    if value in (None, ""):
+        data.pop(key, None)
+    else:
+        data[key] = value
+    settings_path().parent.mkdir(parents=True, exist_ok=True)
+    temp = settings_path().with_suffix(".tmp")
+    temp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(temp, settings_path())
+    _settings = data

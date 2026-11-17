@@ -39,6 +39,10 @@ const els = {
   botClear: document.getElementById("bot-clear"),
   botCloudSelect: document.getElementById("bot-cloud-select"),
   botCloudGo: document.getElementById("bot-cloud-go"),
+  botModelRow: document.getElementById("bot-model-row"),
+  botModelSelect: document.getElementById("bot-model-select"),
+  botModelApply: document.getElementById("bot-model-apply"),
+  botModelHint: document.getElementById("bot-model-hint"),
   botRefresh: document.getElementById("bot-refresh"),
   botNative: document.getElementById("bot-native"),
 
@@ -1297,8 +1301,86 @@ async function refreshBotCloudOptions() {
   }
 }
 
-function stopBotPoll() {
-  if (botPollTimer) {
+// 打包档（portable）：不预设模式，直接把「这条 source 上真实存在的模型」列出来让用户选
+async function refreshBotModelOptions(current) {
+  let payload = { models: [], hint: "" };
+  try {
+    const response = await fetch("/api/bot/models", { cache: "no-store" });
+    payload = await response.json();
+  } catch (error) {
+    payload = { models: [], hint: `读模型清单失败：${error.message}` };
+  }
+  els.botModelSelect.innerHTML = "";
+  if (!payload.ok) {
+    const option = document.createElement("option");
+    option.value = "";
+    option.textContent = "读不到模型清单";
+    els.botModelSelect.append(option);
+    els.botModelSelect.disabled = true;
+    els.botModelApply.disabled = true;
+    els.botModelHint.textContent = payload.message || payload.hint || "读不到模型清单";
+    return;
+  }
+  els.botModelSelect.disabled = false;
+  els.botModelApply.disabled = false;
+  const models = payload.models || [];
+  if (!models.length) {
+    const option = document.createElement("option");
+    option.value = "";
+    option.textContent = "没有可用模型";
+    els.botModelSelect.append(option);
+    els.botModelHint.textContent = payload.hint || "这条 source 上没有模型";
+    return;
+  }
+  for (const name of models) {
+    const option = document.createElement("option");
+    option.value = name;
+    option.textContent = name;
+    els.botModelSelect.append(option);
+  }
+  const target = current || payload.current || "";
+  if (target && !models.includes(target)) {
+    const option = document.createElement("option");
+    option.value = target;
+    option.textContent = `${target}（当前，但服务上没读到）`;
+    els.botModelSelect.append(option);
+  }
+  els.botModelSelect.value = target || models[0];
+  els.botModelHint.textContent = payload.source
+    ? `来源 ${payload.source.api_base || payload.source.id} · 只改 provider 模型，不动其它配置`
+    : "只改 provider 模型，不动其它配置";
+}
+
+function switchBotModel() {
+  if (botSwitching) return;
+  const model = els.botModelSelect.value;
+  if (!model) {
+    showNotice("先选一个模型", "error");
+    return;
+  }
+  askConfirm(`把对话模型切到「${model}」？\n会重启 AstrBot（约 20~70 秒），本地模型还要后台加载。`, async () => {
+    botSwitching = true;
+    els.botModelApply.disabled = true;
+    showNotice(`正在切到 ${model}…`);
+    try {
+      const result = await postJson("/api/bot/model", { model });
+      showNotice(result.message, result.ok ? "ok" : "error");
+      if (result.ok) {
+        await loadBot();
+        await waitForBotReady({ needLoaded: Boolean(result.local) });
+      }
+    } catch (error) {
+      showNotice(`切换失败：${error.message}`, "error");
+    } finally {
+      botSwitching = false;
+      els.botModelApply.disabled = false;
+      loadBot();
+      refresh();
+    }
+  });
+}
+
+function stopBotPoll() {  if (botPollTimer) {
     clearInterval(botPollTimer);
     botPollTimer = null;
   }
@@ -1374,20 +1456,40 @@ function renderBot(bot) {
 }
 
 async function loadBot() {
+  let infoRes;
+  let logRes;
   try {
-    const [infoRes, logRes] = await Promise.all([
+    [infoRes, logRes] = await Promise.all([
       fetch("/api/bot/info", { cache: "no-store" }).then((r) => r.json()),
       fetch("/api/bot/logs?lines=40", { cache: "no-store" }).then((r) => r.json()),
     ]);
-    if (!infoRes.ok) throw new Error(infoRes.message || "读取失败");
-    if (!els.botCloudSelect.options.length) await refreshBotCloudOptions();
-    renderBot(infoRes.bot);
-    if (logRes.ok) {
-      els.botLogs.textContent = logRes.lines.join("\n");
-      els.botLogs.scrollTop = els.botLogs.scrollHeight;
-    }
   } catch (error) {
     els.botSub.textContent = `读取机器人状态失败：${error.message}`;
+    return;
+  }
+
+  // 档位：自用档用「模式卡」，打包档换成「模型下拉」
+  const portable = infoRes.profile === "portable";
+  els.botModes.hidden = portable;
+  els.botModelRow.hidden = !portable;
+  const cloudRow = document.getElementById("bot-cloud-row");
+  if (cloudRow) cloudRow.hidden = portable;
+
+  if (portable) {
+    await refreshBotModelOptions(infoRes.ok ? infoRes.bot.model : "");
+  } else if (!els.botCloudSelect.options.length) {
+    await refreshBotCloudOptions();
+  }
+
+  if (!infoRes.ok) {
+    els.botSub.textContent = infoRes.message || "读取失败";
+    return;
+  }
+
+  renderBot(infoRes.bot);
+  if (logRes.ok) {
+    els.botLogs.textContent = logRes.lines.join("\n");
+    els.botLogs.scrollTop = els.botLogs.scrollHeight;
   }
 }
 
@@ -2104,6 +2206,7 @@ els.botWarm.addEventListener("click", async () => {
   }
 });
 els.botRefresh.addEventListener("click", loadBot);
+els.botModelApply.addEventListener("click", switchBotModel);
 els.botCloudGo.addEventListener("click", () => {
   const providerId = els.botCloudSelect.value;
   if (!providerId) {

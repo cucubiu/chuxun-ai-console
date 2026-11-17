@@ -16,19 +16,44 @@ import socket
 import sqlite3
 import threading
 import time
+import urllib.error
+import urllib.request
+from urllib.parse import urlparse
 
 import actions
 import cloud
 import config
 import ports
+import profile
 
-ROOT = r"D:\AI\workspace\AstrBot-master"
-CFG = os.path.join(ROOT, "data", "cmd_config.json")
-LOG = os.path.join(ROOT, "data", "logs", "astrbot.log")
+# 自用档的两个「模式」是预设，不是通用概念：别人的机器上没有这两个模型名。
 MODELS = {"9b": "qwen3.5:9b-bot", "4b": "qwen3.5:4b-bot"}
 LABELS = {"9b": "聊天模式 9B", "4b": "游戏模式 4B"}
 PERSONA = "你是玖零：温和、短句、先接情绪再给判断、不讨好也不硬顶。"
 SWITCHING: dict[str, float] = {}
+
+
+# ---------------------------------------------------------------- 路径（可配置）
+def root() -> str:
+    """AstrBot 根目录：portable 档必须由 settings.json 指定，不猜我们的路径。"""
+    configured = profile.get("astrbot_root")
+    if configured:
+        return str(configured)
+    if profile.IS_PORTABLE:
+        return ""
+    return config.ASTRBOT_ROOT
+
+
+def cfg_path() -> str:
+    return os.path.join(root(), "data", "cmd_config.json")
+
+
+def log_path() -> str:
+    return os.path.join(root(), "data", "logs", "astrbot.log")
+
+
+def db_path() -> str:
+    return os.path.join(root(), "data", "data_v4.db")
 
 
 def _port_open(port: int) -> bool:
@@ -40,58 +65,277 @@ def _port_open(port: int) -> bool:
 
 
 def _read_cfg() -> dict:
-    with open(CFG, "r", encoding="utf-8-sig") as handle:
+    with open(cfg_path(), "r", encoding="utf-8-sig") as handle:
         return json.load(handle)
 
 
+def _sources(cfg: dict) -> dict[str, dict]:
+    return {item.get("id"): item for item in cfg.get("provider_sources") or []}
+
+
+def _source_of(cfg: dict, provider: dict) -> dict:
+    return _sources(cfg).get(provider.get("provider_source_id")) or {}
+
+
+def _is_chat_source(source: dict) -> bool:
+    stype = (source.get("type") or "").lower()
+    return "embedding" not in stype and ("chat" in stype or "completion" in stype)
+
+
+def _is_local_source(source: dict) -> bool:
+    host = (urlparse(source.get("api_base") or "").hostname or "").lower()
+    return host in ("127.0.0.1", "localhost", "::1")
+
+
 def _bot_provider(cfg: dict) -> dict:
-    return next((item for item in cfg.get("provider") or [] if item.get("id") == "qwen-bot"), {})
+    """找「对话用」的 provider —— 不假设它叫 qwen-bot（别人不会这么命名）。
+
+    自用档仍优先 qwen-bot 以保持原行为，找不到就取第一个可用的对话 provider。
+    """
+    providers = [item for item in (cfg.get("provider") or []) if item.get("enable") is not False]
+    for item in providers:
+        if item.get("id") == "qwen-bot" and _is_chat_source(_source_of(cfg, item)):
+            return item
+    for item in providers:
+        if _is_chat_source(_source_of(cfg, item)):
+            return item
+    return {}
+
+
+def _embed_provider(cfg: dict) -> dict:
+    for item in cfg.get("provider") or []:
+        if "embedding" in (_source_of(cfg, item).get("type") or "").lower():
+            return item
+    return {}
+
+
+def _missing_root() -> dict:
+    return {
+        "ok": False,
+        "message": f"还没配置 AstrBot 目录：在 {profile.settings_path()} 里填 astrbot_root",
+        "path": "",
+        "profile": profile.NAME,
+    }
 
 
 def info() -> dict:
+    if not root():
+        return _missing_root()
     try:
         cfg = _read_cfg()
     except (OSError, ValueError) as exc:
-        return {"ok": False, "message": f"读 AstrBot 配置失败：{exc}"}
+        return {
+            "ok": False,
+            "message": f"读 AstrBot 配置失败：{exc}",
+            "path": cfg_path(),
+            "profile": profile.NAME,
+        }
 
     provider = _bot_provider(cfg)
+    if not provider:
+        return {
+            "ok": False,
+            "message": "AstrBot 配置里没有可用的对话 provider（先用原生界面加一个）",
+            "path": cfg_path(),
+            "profile": profile.NAME,
+        }
+
     model = provider.get("model") or ""
-    source_id = provider.get("provider_source_id") or ""
-    sources = cfg.get("provider_sources") or []
-    source = next((item for item in sources if item.get("id") == source_id), {})
-    cloud_mode = source_id.startswith("cloud-")
+    source = _source_of(cfg, provider)
+    cloud_mode = not _is_local_source(source)
     mode = "cloud" if cloud_mode else next(
         (key for key, value in MODELS.items() if value == model), "custom")
-    embed = next((item for item in cfg.get("provider") or [] if item.get("id") == "qwen-embed"), {})
+    embed = _embed_provider(cfg)
 
     loaded = {item.get("name"): item for item in actions.ollama_models()}
     active = loaded.get(model) or {}
     role = next((item.get("role", "") for item in config.SERVICES if item.get("key") == "astrbot"), "")
 
+    if cloud_mode:
+        label = "云端模型" if profile.IS_PORTABLE else "云端模式"
+    else:
+        label = "对话模型" if profile.IS_PORTABLE else LABELS.get(mode, "自定义模型")
+
+    source_id = source.get("id") or ""
     return {
         "ok": True,
+        "profile": profile.NAME,
         "bot": {
             "online": _port_open(int(config.SERVICE_BY_KEY["astrbot"]["port"])),
             "role": role,
             "model": model,
             "mode": mode,
-            "label": "云端模式" if cloud_mode else LABELS.get(mode, "自定义模型"),
-            "cloud_provider": source_id[6:] if cloud_mode else None,
+            "label": label,
+            "provider_id": provider.get("id"),
+            "cloud_provider": source_id[6:]
+                if cloud_mode and source_id.startswith("cloud-") else None,
             "provider": {
                 "id": source_id,
                 "type": source.get("type"),
                 "api_base": source.get("api_base"),
+                "local": not cloud_mode,
             },
-            "embedding": embed.get("model"),
+            "embedding": embed.get("model") if embed else None,
             "loaded": bool(active) and not cloud_mode,
             "vram_bytes": active.get("size_vram", 0) if not cloud_mode else 0,
             "loaded_models": [
                 {"name": name, "vram_bytes": item.get("size_vram", 0)}
                 for name, item in loaded.items()
             ],
-            "log_path": LOG,
+            "log_path": log_path(),
         },
     }
+
+
+# ---------------------------------------------------------------- 模型清单 / 切换
+def _list_models(source: dict) -> list[str]:
+    """问 source 要模型清单：OpenAI 兼容走 /v1/models，Ollama 原生走 /api/tags。"""
+    base = (source.get("api_base") or "").rstrip("/")
+    if not base:
+        return []
+    raw_key = source.get("key")
+    token = ""
+    if isinstance(raw_key, list) and raw_key:
+        token = str(raw_key[0] or "")
+    elif isinstance(raw_key, str):
+        token = raw_key
+    headers = {"Accept": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
+    urls = [base + "/models"] if base.endswith("/v1") else [base + "/v1/models"]
+    urls.append(base[: -3] + "/api/tags" if base.endswith("/v1") else base + "/api/tags")
+    for url in urls:
+        try:
+            request = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(request, timeout=6) as response:
+                payload = json.loads(response.read(1 << 20).decode("utf-8", "replace"))
+        except (OSError, urllib.error.URLError, ValueError):
+            continue
+        rows = payload.get("data") if isinstance(payload, dict) else None
+        if rows is None and isinstance(payload, dict):
+            rows = payload.get("models")
+        names = []
+        for item in rows or []:
+            name = item.get("id") or item.get("name") or item.get("model")
+            if name and name not in names:
+                names.append(name)
+        if names:
+            return sorted(names)
+    return []
+
+
+_EMBED_HINTS = ("embed", "bge-", "gte-", "e5-", "rerank")
+
+
+def _looks_embedding(name: str) -> bool:
+    low = (name or "").lower()
+    return any(hint in low for hint in _EMBED_HINTS)
+
+
+def models() -> dict:
+    """前端下拉的数据源：当前 provider + 这条 source 上真正存在的模型。"""
+    if not root():
+        return {**_missing_root(), "models": []}
+    try:
+        cfg = _read_cfg()
+    except (OSError, ValueError) as exc:
+        return {"ok": False, "message": f"读 AstrBot 配置失败：{exc}",
+                "path": cfg_path(), "models": []}
+    provider = _bot_provider(cfg)
+    if not provider:
+        return {"ok": False, "message": "AstrBot 配置里没有可用的对话 provider", "models": []}
+    source = _source_of(cfg, provider)
+    current = provider.get("model") or ""
+    names = [name for name in _list_models(source) if not _looks_embedding(name)]
+    if current and current not in names:      # 当前模型就算像 embedding 也要留在列表里
+        names.insert(0, current)
+    return {
+        "ok": True,
+        "profile": profile.NAME,
+        "current": current,
+        "provider_id": provider.get("id"),
+        "source": {
+            "id": source.get("id"),
+            "type": source.get("type"),
+            "api_base": source.get("api_base"),
+            "local": _is_local_source(source),
+        },
+        "models": names,
+        "hint": "" if names else "没读到模型清单：这条 source 的服务没开，或 /v1/models、/api/tags 都不通",
+    }
+
+
+def set_model(model: str, source_id: str | None = None, dry_run: bool = False) -> dict:
+    """把对话 provider 换成指定模型（只改模型字段，不动别的链路）。
+
+    别人机器上通常只有一个 provider，换模型 = 改它的 model；
+    自用档切 9B/4B 仍然走 switch_mode，行为不变。
+    """
+    model = (model or "").strip()
+    if not model:
+        return {"ok": False, "message": "模型名不能为空"}
+    if SWITCHING.get("at") and time.time() - SWITCHING["at"] < 60:
+        return {"ok": False, "message": "正在切换中，别重复点"}
+
+    try:
+        cfg = _read_cfg()
+    except (OSError, ValueError) as exc:
+        return {"ok": False, "message": f"读 AstrBot 配置失败：{exc}"}
+    provider = _bot_provider(cfg)
+    if not provider:
+        return {"ok": False, "message": "AstrBot 配置里没有可用的对话 provider"}
+
+    old_model = provider.get("model") or ""
+    old_source = provider.get("provider_source_id") or ""
+    wanted_source = source_id or old_source
+    source = _sources(cfg).get(wanted_source) or {}
+    if source_id and not source:
+        return {"ok": False, "message": f"配置里没有 id={source_id} 的 provider_source"}
+    local = _is_local_source(source)
+
+    plan = {
+        "provider_id": provider.get("id"),
+        "from": old_model,
+        "to": model,
+        "source": source.get("id") or old_source,
+        "local": local,
+    }
+    if dry_run:
+        return {"ok": True, "dry_run": True, "plan": plan}
+
+    SWITCHING["at"] = time.time()
+    try:
+        pid = ports.owner_pid(int(config.SERVICE_BY_KEY["astrbot"]["port"]))
+        if pid:
+            ports.kill_tree(pid)
+        time.sleep(0.8)
+        if local:
+            actions.ollama_unload([name for name in {old_model, model} if name])
+
+        cfg = _read_cfg()  # 重启期间可能被改过，写回前重读
+        provider = _bot_provider(cfg)
+        if not provider:
+            return {"ok": False, "message": "AstrBot 配置里没有可用的对话 provider"}
+        if source_id:
+            provider["provider_source_id"] = source_id
+        provider["model"] = model
+        shutil.copy2(cfg_path(), cfg_path() + ".bak-model-" + time.strftime("%Y%m%d-%H%M%S"))
+        temp = cfg_path() + ".tmp"
+        with open(temp, "w", encoding="utf-8") as handle:
+            json.dump(cfg, handle, ensure_ascii=False, indent=2)
+        os.replace(temp, cfg_path())
+
+        actions._start_if_down(config.SERVICE_BY_KEY["astrbot"])
+        if local:
+            threading.Thread(target=actions.ollama_warm, args=(model,), daemon=True).start()
+    finally:
+        SWITCHING.pop("at", None)
+
+    message = f"已切到 {model}，AstrBot 正在重启" + (
+        "，模型后台加载中" if local else "（云端，不占本机显存）")
+    return {"ok": True, "message": message, "model": model,
+            "source": plan["source"], "local": local}
 
 
 def logs(lines: int = 40) -> dict:
@@ -100,7 +344,7 @@ def logs(lines: int = 40) -> dict:
     except (TypeError, ValueError):
         count = 40
     try:
-        with open(LOG, "rb") as handle:
+        with open(log_path(), "rb") as handle:
             handle.seek(0, os.SEEK_END)
             size = handle.tell()
             handle.seek(max(0, size - 24000))
@@ -143,8 +387,8 @@ def switch_cloud(provider_id: str) -> dict:
         actions.ollama_unload(list(MODELS.values()))
 
         cfg = _read_cfg()
-        if os.path.exists(CFG):
-            shutil.copy2(CFG, CFG + ".bak-cloud-" + time.strftime("%Y%m%d-%H%M%S"))
+        if os.path.exists(cfg_path()):
+            shutil.copy2(cfg_path(), cfg_path() + ".bak-cloud-" + time.strftime("%Y%m%d-%H%M%S"))
 
         sources = cfg.setdefault("provider_sources", [])
         source = next((item for item in sources if item.get("id") == source_id), None)
@@ -173,10 +417,10 @@ def switch_cloud(provider_id: str) -> dict:
         provider["enable"] = True
         provider["modalities"] = ["text"]
 
-        temp = CFG + ".tmp"
+        temp = cfg_path() + ".tmp"
         with open(temp, "w", encoding="utf-8") as handle:
             json.dump(cfg, handle, ensure_ascii=False, indent=2)
-        os.replace(temp, CFG)
+        os.replace(temp, cfg_path())
 
         actions._start_if_down(config.SERVICE_BY_KEY["astrbot"])
     finally:
@@ -211,10 +455,10 @@ def switch_mode(mode: str) -> dict:
         provider["provider_source_id"] = "ollama-local"
         provider["model"] = model
         provider["modalities"] = ["text", "image"]
-        temp = CFG + ".tmp"
+        temp = cfg_path() + ".tmp"
         with open(temp, "w", encoding="utf-8") as handle:
             json.dump(cfg, handle, ensure_ascii=False, indent=2)
-        os.replace(temp, CFG)
+        os.replace(temp, cfg_path())
 
         service = config.SERVICE_BY_KEY["astrbot"]
         actions._start_if_down(service)  # 直接用 main.py 起，避免 switch_model.py 又强制回 9B
@@ -228,7 +472,6 @@ def switch_mode(mode: str) -> dict:
         "mode": mode,
         "model": model,
     }
-DB = os.path.join(ROOT, "data", "data_v4.db")
 CLEAR_TABLES = ("conversations", "platform_message_history",
                 "webchat_threads", "session_project_relations", "platform_sessions")
 
@@ -239,6 +482,7 @@ def clear_history() -> dict:
     只删 conversations 不够：QQ 原始消息在 platform_message_history，
     不删的话机器人重启后还能把旧聊天读回来。
     """
+    db = db_path()
     killed = []
     pid = ports.owner_pid(int(config.SERVICE_BY_KEY["astrbot"]["port"]))
     if pid:
@@ -247,10 +491,10 @@ def clear_history() -> dict:
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
     backups = []
-    if os.path.exists(DB):
+    if os.path.exists(db):
         try:
             for suffix in ("", "-wal", "-shm"):
-                src = DB + suffix
+                src = db + suffix
                 if os.path.exists(src):
                     dst = f"{src}.bak-{stamp}"
                     shutil.copy2(src, dst)
@@ -260,7 +504,7 @@ def clear_history() -> dict:
 
     counts = {}
     try:
-        conn = sqlite3.connect(DB, timeout=15)
+        conn = sqlite3.connect(db, timeout=15)
         try:
             cur = conn.cursor()
             for table in CLEAR_TABLES:
