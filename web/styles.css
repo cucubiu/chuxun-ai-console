@@ -2870,3 +2870,42 @@ body[data-art="on"] .art-hint { opacity: 1; }
   color: #065f46;
   background: rgba(16, 185, 129, 0.12);
 }
+
+/* ---------------------------------------------------------------- 首次启动引导（打包档） */
+.dialog--setup { width: min(720px, 94vw); }
+.setup__row {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  margin-bottom: 10px;
+  border: 1px solid var(--line, rgba(148, 163, 184, 0.28));
+  border-radius: var(--radius);
+  background: rgba(148, 163, 184, 0.06);
+}
+.setup__head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.setup__badge {
+  font-size: 11.5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+}
+.setup__badge[data-tone="ok"] { color: #34d399; }
+.setup__badge[data-tone="warn"] { color: #fbbf24; }
+.setup__badge[data-tone="down"] { color: #f87171; }
+.setup__detail { margin: 0; font-size: 12.5px; opacity: 0.85; }
+.setup__link { font-size: 12.5px; color: #38bdf8; text-decoration: none; }
+.setup__link:hover { text-decoration: underline; }
+.setup__hint { margin: 0; font-size: 11.5px; opacity: 0.7; display: block; }
+.setup__input {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line, rgba(148, 163, 184, 0.35));
+  background: rgba(15, 23, 42, 0.35);
+  color: inherit;
+  font-size: 12.5px;
+  font-family: inherit;
+}
+.setup__advanced { margin-top: 4px; font-size: 12px; }
+.setup__advanced summary { cursor: pointer; opacity: 0.8; }
+.setup__port { display: grid; gap: 4px; margin-top: 8px; font-size: 12px; opacity: 0.9; }

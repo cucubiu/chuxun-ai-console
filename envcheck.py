@@ -110,6 +110,18 @@ def _check_comfyui() -> dict:
     except Exception:  # noqa: BLE001 - 探测失败不该让整页崩
         engines = {"zimage": False, "sdxl": False}
     if engines.get("sdxl") or engines.get("zimage"):
+        if profile.IS_PORTABLE:
+            out = str(profile.get("comfyui_output") or "")
+            if not out:
+                return _item("comfyui", "ComfyUI", "生图", STATUS_PARTIAL,
+                             "已连接、模型可用，但没配置输出目录",
+                             "在 settings.json 填 comfyui_output（ComfyUI 的 output 目录），否则画廊里看不到图",
+                             port)
+            if not os.path.isdir(out):
+                return _item("comfyui", "ComfyUI", "生图", STATUS_PARTIAL,
+                             f"已连接、模型可用，但输出目录不存在：{out}",
+                             "等 ComfyUI 生成第一张图后该目录才会出现；或把 settings.json 的 comfyui_output 改对",
+                             port)
         return _item("comfyui", "ComfyUI", "生图", STATUS_OK,
                      "已连接，模型可用", "", port)
     return _item("comfyui", "ComfyUI", "生图", STATUS_PARTIAL,
@@ -174,6 +186,9 @@ def report() -> dict:
     if profile.IS_PORTABLE:
         notes.append("打包版只负责发现和连接：不会替你启动或安装 Ollama / ComfyUI。")
         notes.append("窗口标题若被系统当成病毒拦截，请点「允许运行」并加入白名单（本软件无数字签名）。")
+    error = profile.settings_error()
+    if error:
+        notes.append(f"{error}（改好之后重启程序）")
 
     return {
         "ok": True,

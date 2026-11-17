@@ -122,7 +122,19 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     # 2) 端口被别的程序占着：说清楚，别让人以为控制台起不来的原因是玄学
+    #    但要先排除「上一个实例正在启动、还没就绪」——否则会误报占用
     if _port_in_use(args.host, args.port):
+        for _ in range(16):  # 最多等 4 秒
+            time.sleep(0.25)
+            late = _health(health_url)
+            if late:
+                print(f"{config.CONSOLE_NAME} 已在启动中（v{late.get('version')}），这里不再重复拉")
+                if not args.no_browser:
+                    print(f"  已在浏览器打开：{url}")
+                    webbrowser.open(url)
+                else:
+                    print(f"  地址：{url}")
+                return 0
         print(f"端口 {args.port} 已被其它程序占用，而且它不是控制台（/api/health 不是本服务）。")
         print(f"  按端口查是谁：TcpView / netstat -ano | findstr :{args.port}")
         print("  或换端口启动：本地AI控制台.exe --port 9001")

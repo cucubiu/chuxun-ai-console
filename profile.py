@@ -59,17 +59,33 @@ NAME = _resolve()
 IS_PORTABLE = NAME == PORTABLE
 
 _settings: dict | None = None
+_settings_error: str | None = None
 
 
 def settings() -> dict:
-    global _settings
+    global _settings, _settings_error
     if _settings is None:
         try:
             data = json.loads(settings_path().read_text(encoding="utf-8-sig"))
-            _settings = data if isinstance(data, dict) else {}
-        except (OSError, ValueError):
+            if isinstance(data, dict):
+                _settings = data
+            else:
+                _settings = {}
+                _settings_error = "settings.json 顶层应该是一个对象 { ... }"
+        except FileNotFoundError:
             _settings = {}
+        except OSError as exc:
+            _settings = {}
+            _settings_error = f"settings.json 读不出来：{exc}"
+        except ValueError as exc:
+            _settings = {}
+            _settings_error = f"settings.json 不是合法 JSON：{exc}"
     return _settings
+
+
+def settings_error() -> str | None:
+    settings()  # 先触发一次读取，错误才有内容
+    return _settings_error
 
 
 def get(key: str, default=None):

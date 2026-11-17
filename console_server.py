@@ -46,6 +46,7 @@ import imagegen
 import memory
 import procs
 import profile
+import setup_wizard
 
 STARTED_AT = time.time()
 
@@ -359,6 +360,8 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 self._json(bot.models())
             elif path == "/api/env":
                 self._json(envcheck.report())
+            elif path == "/api/setup":
+                self._json(setup_wizard.state())
             elif path == "/api/bot/logs":
                 query = parse_qs(urlparse(self.path).query)
                 self._json(bot.logs((query.get("lines") or ["40"])[0]))
@@ -469,6 +472,8 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 self._json(bot.clear_history())
             elif path == "/api/bot/cloud":
                 self._json(bot.switch_cloud(payload.get("provider") or ""))
+            elif path == "/api/setup":
+                self._json(setup_wizard.save(payload))
             elif path == "/api/image/translate":
                 self._json(imagegen.translate(payload.get("prompt") or "", payload.get("model") or None))
 

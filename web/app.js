@@ -48,6 +48,12 @@ const els = {
   botRefresh: document.getElementById("bot-refresh"),
   botNative: document.getElementById("bot-native"),
   envBanner: document.getElementById("env-banner"),
+  setupDialog: document.getElementById("setup-dialog"),
+  setupBody: document.getElementById("setup-body"),
+  setupNote: document.getElementById("setup-note"),
+  setupSave: document.getElementById("setup-save"),
+  setupRedetect: document.getElementById("setup-redetect"),
+  setupOpen: document.getElementById("setup-open"),
 
   genPanel: document.getElementById("gen-panel"),
   genPrompt: document.getElementById("gen-prompt"),
@@ -1459,6 +1465,184 @@ function renderBot(bot) {
   els.botLogsPath.textContent = bot.log_path;
 }
 
+// ------------------------------------------------------------ 首次启动引导（打包档）
+function setupBadge(status) {
+  if (status === "ok") return { text: "已就绪", tone: "ok" };
+  if (status === "partial") return { text: "部分可用", tone: "warn" };
+  return { text: "未检测到", tone: "down" };
+}
+
+function setupBlock({ name, detected, field, placeholder, link, extraText }) {
+  const wrap = document.createElement("div");
+  wrap.className = "setup__row";
+
+  const head = document.createElement("div");
+  head.className = "setup__head";
+  const title = document.createElement("strong");
+  title.textContent = name;
+  const info = setupBadge(detected?.status);
+  const badge = document.createElement("span");
+  badge.className = "setup__badge";
+  badge.dataset.tone = info.tone;
+  badge.textContent = info.text;
+  head.append(title, badge);
+  wrap.append(head);
+
+  if (detected?.detail) {
+    const detail = document.createElement("p");
+    detail.className = "setup__detail";
+    detail.textContent = detected.detail + (detected.hint ? ` · ${detected.hint}` : "");
+    wrap.append(detail);
+  }
+  if (link) {
+    const anchor = document.createElement("a");
+    anchor.className = "setup__link";
+    anchor.href = link.url;
+    anchor.target = "_blank";
+    anchor.rel = "noopener";
+    anchor.textContent = `${link.name} · 下载/说明 ↗`;
+    const note = document.createElement("span");
+    note.className = "setup__hint";
+    note.textContent = link.note || "";
+    wrap.append(anchor, note);
+  }
+  if (field) {
+    const input = document.createElement("input");
+    input.className = "setup__input";
+    input.dataset.field = field;
+    input.placeholder = placeholder;
+    wrap.append(input);
+  }
+  if (extraText) {
+    const extra = document.createElement("p");
+    extra.className = "setup__hint";
+    extra.textContent = extraText;
+    wrap.append(extra);
+  }
+  return wrap;
+}
+
+function renderSetup(state) {
+  const links = {};
+  for (const link of state.links || []) links[link.key] = link;
+  const detected = state.detected || {};
+  const values = state.values || {};
+
+  els.setupNote.textContent = state.settings_error
+    ? `配置文件有问题：${state.settings_error}`
+    : "这个控制台只是个「壳」：不替你装 Ollama / ComfyUI / AstrBot，只负责发现并连接它们。缺什么按下面装好后点「重新检测」。";
+
+  const body = document.createDocumentFragment();
+  body.append(setupBlock({
+    name: "Ollama（必需，跑模型）",
+    detected: detected.ollama,
+    link: links.ollama,
+    extraText: "装完先在命令行拉一个对话模型，例如：ollama pull qwen2.5:7b",
+  }));
+  body.append(setupBlock({
+    name: "ComfyUI（可选，生图）",
+    detected: detected.comfyui,
+    field: "comfyui_output",
+    placeholder: "ComfyUI 的 output 目录，例如 D:\\ComfyUI\\output",
+    link: links.comfyui,
+    extraText: "工作流用的是通用 SDXL 节点图；想用自己搭的，就在面板里切「原生界面」到 ComfyUI 里玩。",
+  }));
+  body.append(setupBlock({
+    name: "AstrBot（可选，QQ 机器人）",
+    detected: detected.astrbot,
+    field: "astrbot_root",
+    placeholder: "AstrBot 安装目录，到包含 main.py 的那一层",
+    link: links.astrbot,
+  }));
+
+  const advanced = document.createElement("details");
+  advanced.className = "setup__advanced";
+  const summary = document.createElement("summary");
+  summary.textContent = "端口不是默认的？点这里改";
+  advanced.append(summary);
+  for (const [field, placeholder] of [["ollama_port", "Ollama 端口，默认 11434"],
+                                      ["comfyui_port", "ComfyUI 端口，默认 8188"],
+                                      ["astrbot_port", "AstrBot 端口，默认 6185"]]) {
+    const label = document.createElement("label");
+    label.className = "setup__port";
+    label.textContent = placeholder.split("，")[0];
+    const input = document.createElement("input");
+    input.className = "setup__input";
+    input.dataset.field = field;
+    input.placeholder = placeholder;
+    label.append(input);
+    advanced.append(label);
+  }
+  body.append(advanced);
+
+  const foot = document.createElement("p");
+  foot.className = "setup__hint";
+  foot.textContent = `配置文件：${state.settings_path}　${state.restart_hint || ""}`;
+  body.append(foot);
+
+  els.setupBody.replaceChildren(body);
+  for (const input of els.setupBody.querySelectorAll(".setup__input")) {
+    const field = input.dataset.field;
+    if (field && values[field] !== undefined && values[field] !== "") {
+      input.value = values[field];
+    }
+  }
+}
+
+async function openSetup() {
+  let state;
+  try {
+    state = await fetch("/api/setup", { cache: "no-store" }).then((r) => r.json());
+  } catch (error) {
+    showNotice(`读不到配置状态：${error.message}`, "error");
+    return;
+  }
+  renderSetup(state);
+  if (els.setupDialog && !els.setupDialog.open) els.setupDialog.showModal();
+}
+
+async function saveSetup() {
+  const payload = {};
+  for (const input of els.setupBody.querySelectorAll(".setup__input")) {
+    payload[input.dataset.field] = input.value.trim();
+  }
+  els.setupSave.disabled = true;
+  try {
+    const result = await postJson("/api/setup", payload);
+    showNotice(result.message, result.ok ? "ok" : "error");
+    if (!result.ok) return;
+    for (const warning of result.warnings || []) showNotice(warning, "error");
+    els.setupDialog.close();
+    await loadEnv();
+    loadBot();
+    refresh();
+    if (result.restart_required) {
+      showNotice("端口改动要关掉窗口重新打开才完全生效", "error");
+    }
+  } catch (error) {
+    showNotice(`保存失败：${error.message}`, "error");
+  } finally {
+    els.setupSave.disabled = false;
+  }
+}
+
+async function loadSetup() {
+  try {
+    const state = await fetch("/api/setup", { cache: "no-store" }).then((r) => r.json());
+    if (state.profile !== "portable") {
+      if (els.setupOpen) els.setupOpen.hidden = true;
+      return;
+    }
+    if (els.setupOpen) els.setupOpen.hidden = false;
+    if (state.need_setup) {
+      renderSetup(state);
+      if (!els.setupDialog.open) els.setupDialog.showModal();
+    }
+  } catch {
+    /* 读不到就算了，不影响主界面 */
+  }
+}
+
 // 生图：checkpoint 下拉 —— 现问 ComfyUI 装了哪些，不猜
 async function loadImageCatalog() {
   if (!els.genCheckpoint) return;
@@ -2287,6 +2471,9 @@ els.botWarm.addEventListener("click", async () => {
 });
 els.botRefresh.addEventListener("click", loadBot);
 els.botModelApply.addEventListener("click", switchBotModel);
+els.setupOpen?.addEventListener("click", openSetup);
+els.setupRedetect?.addEventListener("click", openSetup);
+els.setupSave?.addEventListener("click", saveSetup);
 els.botCloudGo.addEventListener("click", () => {
   const providerId = els.botCloudSelect.value;
   if (!providerId) {
@@ -3176,6 +3363,7 @@ if (params.get("scroll")) {
 els.genTranslateOn.checked = localStorage.getItem("console-translate-on") === "1";
 loadChat();
 loadEnv();
+loadSetup();
 initTheme();
 syncArtSize();
 syncArtScroll();

@@ -49,6 +49,7 @@
             <span class="meta-item" id="meta-host">—</span>
             <span class="meta-item" id="meta-updated">—</span>
             <span class="meta-item" id="meta-version">—</span>
+            <button class="btn btn--sm" id="setup-open" type="button" hidden>环境设置</button>
           </div>
 
           <!-- 眼睛：把所有卡片收起来，看背景画 -->
@@ -387,6 +388,19 @@
     <div class="dialog__actions">
       <button class="btn" id="confirm-cancel" type="button">取消</button>
       <button class="btn btn--danger" id="confirm-ok" type="button">删除</button>
+    </div>
+  </dialog>
+
+  <dialog class="dialog dialog--setup" id="setup-dialog" aria-labelledby="setup-title">
+    <form method="dialog" class="dialog__head">
+      <h3 id="setup-title">开始使用：先对一下环境</h3>
+      <button class="dialog__close" value="cancel" aria-label="关闭">✕</button>
+    </form>
+    <p class="dialog__note" id="setup-note"></p>
+    <div class="dialog__body" id="setup-body"></div>
+    <div class="dialog__actions">
+      <button class="btn btn--sm" id="setup-redetect" type="button">重新检测</button>
+      <button class="btn btn--primary" id="setup-save" type="button">保存并开始使用</button>
     </div>
   </dialog>
 
