@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 
 # ---------------------------------------------------------------- 控制台自身
@@ -20,7 +21,14 @@ CONSOLE_HOST = "127.0.0.1"
 CONSOLE_PORT = 9000
 CONSOLE_NAME = "本地 AI 控制台"
 CONSOLE_VERSION = "0.4.0"
-CONSOLE_REPO = Path(__file__).resolve().parent
+
+# 打包（PyInstaller）后源码被打进 exe，__file__ 不再指向项目目录：
+# 此时前端静态文件在 sys._MEIPASS/web（--add-data "web;web" 的落点）。
+# 源码运行（python console_server.py）时行为不变，开发流程不受影响。
+if getattr(sys, "frozen", False):
+    CONSOLE_REPO = Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent))
+else:
+    CONSOLE_REPO = Path(__file__).resolve().parent
 WEB_DIR = CONSOLE_REPO / "web"
 
 # 探活节奏：一次 /api/status 要在浏览器刷新间隔内跑完

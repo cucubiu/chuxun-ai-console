@@ -257,6 +257,22 @@ console/
 └─ web/                # 无构建步骤的前端
 ```
 
+## 绿色包（网页端）
+
+`D:\AI\console-dist\本地AI控制台\` 是不需要装 Python 的成品。双击桌面「本地AI控制台」→ 默认浏览器打开面板。
+
+| 文件 | 作用 |
+|---|---|
+| `本地AI控制台.exe` | 入口：单实例探测 → 起服务 → 开浏览器 → 关窗即停；也支持 `--stop` / `--port` |
+| `打开面板.vbs` | 桌面快捷方式指向它：隐藏拉起 exe，不闪黑窗口 |
+| `停止控制台.bat` | 开机静默启动的实例没有窗口可关，用它停（内部就是 `exe --stop`） |
+| `使用说明.txt` | 给使用者看的说明 |
+
+- 打包：`powershell -ExecutionPolicy Bypass -File .\build-package.ps1`（onedir；20.9MB；启动到可用 0.5 秒）
+- 开机自启：`autostart.vbs` 优先拉起绿色包，找不到才回退到源码形态；已在跑就不再拉第二个
+- 打包兼容：`config.py` 在 `sys.frozen` 时把前端目录指向 `sys._MEIPASS`，源码形态行为完全不变
+- 停止靠端口找 pid（`ports.owner_pid`），不按进程名猜
+
 ## 验收记录（2026-11-15 实测）
 
 | 检查项 | 结果 |
@@ -280,6 +296,10 @@ console/
 6. **虚拟显示适配器**：MuMu / GameViewer 克隆同一块 6800 XT，显存统计按「同型号同显存」合并。
 7. **ComfyUI 的窗口风暴**：`comfyui-user.bat` 里有 `for /f`、`findstr`、管道，如果父进程用 `DETACHED_PROCESS` 拉起（没有控制台），每个子命令都会**自己弹一个窗口**，关一个来一个。改成 `CREATE_NO_WINDOW`（看不见的控制台）后子命令都挂在上面，界面不再被刷屏。
 8. **`%TEMP%\pkgver.txt` 被锁死**：某个残留进程占着这个文件，ComfyUI 启动脚本写到这行就整批退出（`另一个程序正在使用此文件`）。给 ComfyUI 传私有的 `TEMP/TMP` 目录即可绕开，不用改它的脚本。
+9. **打包后 `WEB_DIR` 会指向不存在的目录**：PyInstaller 下 `__file__` 不再指向项目目录，前端静态文件在 `sys._MEIPASS/web`。`config.py` 里加了 `sys.frozen` 分支，否则页面直接 404。
+10. **`pip install` 在本机装不上 PyInstaller**：pip 的解包临时目录落进工作区后连 ACL 都读不出来（`Get-Acl` 报 unauthorized），pip 自己被 `Errno 13` 挡住。改用 `packaging/install_wheels.py` 自己下 wheel 解包，只用标准库，也不污染全局 site-packages。
+11. **重新打包前必须先停掉运行中的实例**：exe 在跑时 `_internal\*.dll` 被锁，PyInstaller 清理 dist 会 `WinError 5 拒绝访问`。`build-package.ps1` 现在会先 `--stop`，停不掉再按进程名强制结束。
+12. **VBScript 里 `sub` 是保留字**：拿它当变量名会让整个脚本解析失败，而 `wscript` 静默不报错——表现是「开机自启什么都没发生」。`autostart.vbs` 因此改名并用 `cscript` 复验过。
 9. **冷启动重复点击**：ComfyUI 要 40~100 秒才监听端口，这期间端口是关的，重复点会拉起多个实例抢同一个端口。加了 `_STARTING` 冷却（180 秒）+ 端口检查。
 
 ## 下一步（P2）

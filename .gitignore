@@ -1,3 +1,10 @@
 logs/
 __pycache__/
 *.pyc
+
+# 打包产物：可随时用 build-package.ps1 重建，不入库
+.packenv/
+build/
+dist/
+*.spec
+app-preview.png
