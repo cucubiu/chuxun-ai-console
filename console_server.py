@@ -36,6 +36,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import config
 import chat
+import cloud
 import bot
 import actions
 import gpu
@@ -342,6 +343,11 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             elif path == "/api/chat/status":
                 query = parse_qs(urlparse(self.path).query)
                 self._json(chat.status((query.get("id") or [""])[0]))
+            elif path == "/api/cloud/providers":
+                self._json(cloud.list_providers())
+            elif path == "/api/cloud/chat/status":
+                query = parse_qs(urlparse(self.path).query)
+                self._json(cloud.status((query.get("id") or [""])[0]))
             elif path == "/api/bot/info":
                 self._json(bot.info())
             elif path == "/api/bot/logs":
@@ -426,6 +432,16 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             elif path == "/api/image/free":
                 self._json(imagegen.free_vram())
 
+            elif path == "/api/cloud/providers":
+                self._json(cloud.save_provider(payload))
+            elif path == "/api/cloud/providers/delete":
+                self._json(cloud.delete_provider(payload.get("id") or ""))
+            elif path == "/api/cloud/test":
+                self._json(cloud.test_provider(payload))
+            elif path == "/api/cloud/chat/stream":
+                self._json(cloud.start_stream(payload.get("provider") or "",
+                                               payload.get("model") or "",
+                                               payload.get("messages") or []))
             elif path == "/api/chat":
                 self._json(chat.chat(payload.get("model") or "", payload.get("messages") or []))
             elif path == "/api/chat/stream":
@@ -570,6 +586,7 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
 
 
 

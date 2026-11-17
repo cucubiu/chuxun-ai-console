@@ -206,6 +206,7 @@
             <div class="chat__main">
               <div class="chat__bar">
                 <select class="gen__select" id="chat-model" title="模型"></select>
+                <button class="btn btn--sm" id="chat-cloud" type="button">☁ 云端</button>
                 <button class="btn btn--sm" id="chat-models" type="button">模型清单</button>
                 <button class="btn btn--sm" id="chat-clear" type="button">清空当前</button>
                 <span class="chat__status" id="chat-status"></span>
@@ -329,6 +330,27 @@
   </dialog>
 
 
+  <dialog class="dialog dialog--cloud" id="cloud-dialog" aria-labelledby="cloud-title">
+    <form method="dialog" class="dialog__head">
+      <h3 id="cloud-title">云端模型</h3>
+      <button class="dialog__close" value="close" aria-label="关闭">✕</button>
+    </form>
+    <div class="cloud-body">
+      <div class="cloud-list" id="cloud-list"></div>
+      <div class="cloud-form">
+        <label>名称<input id="cloud-name" placeholder="DeepSeek"></label>
+        <label>Base URL<input id="cloud-base" placeholder="https://api.deepseek.com/v1"></label>
+        <label>API Key<input id="cloud-key" type="password" placeholder="留空 = 无鉴权；编辑时留空 = 不修改"></label>
+        <label>模型<input id="cloud-model" placeholder="deepseek-chat"></label>
+        <div class="cloud-actions">
+          <button class="btn btn--sm" id="cloud-test" type="button">测试连接</button>
+          <button class="btn btn--sm btn--primary" id="cloud-save" type="button">保存</button>
+        </div>
+        <p class="cloud-hint" id="cloud-hint">任何 OpenAI 兼容接口都行：DeepSeek / OpenAI / 硅基流动 / Moonshot / LM Studio / vLLM。Base URL 填到 /v1。</p>
+      </div>
+    </div>
+  </dialog>
+
   <dialog class="dialog dialog--lightbox" id="lightbox-dialog" aria-labelledby="lightbox-title">
     <form method="dialog" class="dialog__head">
       <h3 id="lightbox-title">图片</h3>
@@ -374,6 +396,7 @@
   <script src="/app.js"></script>
 </body>
 </html>
+
 
 
 

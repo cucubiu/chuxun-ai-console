@@ -157,6 +157,30 @@ AstrBot 卡片默认打开控制台自己的「机器人」面板，把「强相
 - 方案 C：保持现状（可选本地翻译 + 英文提示），最轻，但没模型的人要自己翻译
 
 现在用的是 C 的增强版：能用就自动翻，不能用就提示，不拖累英文流程。
+
+## 云端模型（OpenAI 兼容）
+
+Ollama 卡片的原生聊天里点「☁ 云端」，可以加任何 OpenAI Chat Completions 兼容端点：
+
+- DeepSeek、OpenAI、硅基流动、Moonshot、LM Studio、vLLM…
+- 填 Base URL（到 `/v1`）、API Key（可空）、模型名，先「测试连接」再保存
+- 保存后会出现在聊天模型下拉的「云端（OpenAI 兼容）」分组里
+- 配置存 `data/cloud.json`（已 gitignore；key 本地明文，打包产品时应换系统凭据存储）
+- 实测：用本机 Ollama 的 `http://127.0.0.1:11434/v1` 当测试端点，`/models`、测试连接、流式对话全部通过；真实云端还没测（这台机器没有现成 key）
+
+**哪些服务能用：**
+
+| 服务 | 云端 LLM |
+|---|---|
+| Ollama 卡片（原生聊天） | ✅ 已接入，模型下拉里直接选 |
+| 翻译（生图卡片） | ⏸ 目前仍只认本机 Ollama；云端可后续接同一个 provider 列表 |
+| AI 工作台 | ❌ 它的 server.py 直接调 Ollama；要改工作台自己的 provider |
+| AstrBot | ⚠️ 它本身支持 OpenAI 兼容 provider，要到它的 WebUI/配置里加，控制台暂未接管 |
+| ComfyUI / VCClient | ❌ 图像/音频服务，不吃 LLM |
+
+接口：`GET/POST /api/cloud/providers`、`POST /api/cloud/providers/delete`、`POST /api/cloud/test`、`POST /api/cloud/chat/stream`、`GET /api/cloud/chat/status?id=`。
+
+实现只用标准库 `urllib`：控制台保持零第三方依赖，不需要 httpx/requests。
 ## 工作状态（没有另做一套布局）
 
 第二套"三栏布局"评估后没有单独做——现有分屏已经能承担工作区，另起一套只会多一份维护。改成把工作状态补进分屏：
@@ -314,6 +338,7 @@ console/
 - P1 的「加载」对 ComfyUI 只保证进程起来，具体模型的加载仍由第一次出图触发
 - VCClient 没有卸载接口，卸载 = 结束进程（会中断正在用的变声）
 - 受保护进程读不到名字和图标，用占位图 + pid 显示
+
 
 
 

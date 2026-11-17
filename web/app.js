@@ -83,6 +83,16 @@ const els = {
   lightboxDelete: document.getElementById("lightbox-delete"),
   chatPanel: document.getElementById("chat-panel"),
   chatModel: document.getElementById("chat-model"),
+  chatCloud: document.getElementById("chat-cloud"),
+  cloudDialog: document.getElementById("cloud-dialog"),
+  cloudList: document.getElementById("cloud-list"),
+  cloudName: document.getElementById("cloud-name"),
+  cloudBase: document.getElementById("cloud-base"),
+  cloudKey: document.getElementById("cloud-key"),
+  cloudModel: document.getElementById("cloud-model"),
+  cloudTest: document.getElementById("cloud-test"),
+  cloudSave: document.getElementById("cloud-save"),
+  cloudHint: document.getElementById("cloud-hint"),
   chatModels: document.getElementById("chat-models"),
   chatClear: document.getElementById("chat-clear"),
   chatStatus: document.getElementById("chat-status"),
@@ -887,27 +897,199 @@ function renderChat() {
   els.chatLog.scrollTop = els.chatLog.scrollHeight;
 }
 
-async function ensureChatModels() {
-  if (els.chatModel.options.length) return;
+let cloudProviders = [];
+let editingCloudId = null;
+
+function selectedChatTarget() {
+  const value = els.chatModel.value || "";
+  const cloud = /^cloud:([^:]+):(.+)$/.exec(value);
+  if (cloud) return { kind: "cloud", provider: cloud[1], model: cloud[2] };
+  return { kind: "ollama", model: value.replace(/^ollama:/, "") || "qwen3.5:9b" };
+}
+
+async function loadChatModels() {
+  const previous = els.chatModel.value || localStorage.getItem("console-chat-model") || "";
+  els.chatModel.innerHTML = "";
+  let ollamaModels = [];
   try {
     const response = await fetch("/api/ollama/models", { cache: "no-store" });
-    const data = await response.json();
-    const models = data.models || [];
-    for (const model of models) {
-      const option = document.createElement("option");
-      option.value = model.name;
-      option.textContent = `${model.name}  ${(model.size / 1024 ** 3).toFixed(1)}G`;
-      els.chatModel.append(option);
-    }
-    const preferred = models.find((m) => m.name === "qwen3.5:9b")
-      || models.find((m) => m.name.startsWith("qwen3.5:9b"))
-      || models[0];
-    if (preferred) els.chatModel.value = preferred.name;
+    ollamaModels = (await response.json()).models || [];
   } catch {
-    /* 模型列表拉不到时留空，发送会用默认模型 */
+    ollamaModels = [];
+  }
+  try {
+    const response = await fetch("/api/cloud/providers", { cache: "no-store" });
+    cloudProviders = (await response.json()).providers || [];
+  } catch {
+    cloudProviders = [];
+  }
+
+  if (ollamaModels.length) {
+    const group = document.createElement("optgroup");
+    group.label = "本机 Ollama";
+    for (const model of ollamaModels) {
+      const option = document.createElement("option");
+      option.value = `ollama:${model.name}`;
+      option.textContent = `${model.name}  ${(model.size / 1024 ** 3).toFixed(1)}G`;
+      group.append(option);
+    }
+    els.chatModel.append(group);
+  }
+  if (cloudProviders.length) {
+    const group = document.createElement("optgroup");
+    group.label = "云端（OpenAI 兼容）";
+    for (const provider of cloudProviders) {
+      if (!provider.model) continue;
+      const option = document.createElement("option");
+      option.value = `cloud:${provider.id}:${provider.model}`;
+      option.textContent = `${provider.name} · ${provider.model}`;
+      group.append(option);
+    }
+    els.chatModel.append(group);
+  }
+  if (!els.chatModel.options.length) {
+    const option = document.createElement("option");
+    option.value = "ollama:qwen3.5:9b";
+    option.textContent = "qwen3.5:9b";
+    els.chatModel.append(option);
+  }
+  const values = [...els.chatModel.options].map((option) => option.value);
+  const preferred = values.includes(previous) ? previous
+    : (values.find((value) => value === "ollama:qwen3.5:9b")
+      || values.find((value) => value.startsWith("ollama:qwen3.5:9b"))
+      || values[0]);
+  els.chatModel.value = preferred;
+}
+
+function clearCloudForm() {
+  editingCloudId = null;
+  els.cloudName.value = "";
+  els.cloudBase.value = "";
+  els.cloudKey.value = "";
+  els.cloudKey.placeholder = "留空 = 无鉴权";
+  els.cloudModel.value = "";
+  els.cloudHint.textContent = "任何 OpenAI 兼容接口都行：DeepSeek / OpenAI / 硅基流动 / Moonshot / LM Studio / vLLM。Base URL 填到 /v1。";
+}
+
+function fillCloudForm(provider) {
+  editingCloudId = provider.id;
+  els.cloudName.value = provider.name || "";
+  els.cloudBase.value = provider.base_url || "";
+  els.cloudKey.value = "";
+  els.cloudKey.placeholder = provider.has_key ? "已保存，留空不修改" : "留空 = 无鉴权";
+  els.cloudModel.value = provider.model || "";
+  els.cloudHint.textContent = "正在编辑已保存的配置；API Key 留空会保留原来的。";
+}
+
+function renderCloudProviders() {
+  els.cloudList.innerHTML = "";
+  if (!cloudProviders.length) {
+    const empty = document.createElement("p");
+    empty.className = "cloud-hint";
+    empty.textContent = "还没有云端配置。右边填一个 OpenAI 兼容接口即可。";
+    els.cloudList.append(empty);
+    return;
+  }
+  for (const provider of cloudProviders) {
+    const item = document.createElement("div");
+    item.className = "cloud-item";
+    item.innerHTML = `<strong>${escapeHtml(provider.name)}</strong>
+      <span>${escapeHtml(provider.base_url)}</span>
+      <span>${escapeHtml(provider.model)}${provider.has_key ? " · 已存 key" : " · 无鉴权"}</span>`;
+    const actions = document.createElement("div");
+    actions.className = "cloud-item-actions";
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "btn btn--sm";
+    edit.textContent = "编辑";
+    edit.addEventListener("click", () => fillCloudForm(provider));
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "btn btn--sm btn--danger";
+    remove.textContent = "删除";
+    remove.addEventListener("click", () => {
+      askConfirm(`删除云端配置「${provider.name}」？`, async () => {
+        const result = await postJson("/api/cloud/providers/delete", { id: provider.id });
+        showNotice(result.message, result.ok ? "ok" : "error");
+        await refreshCloudProviders();
+        await loadChatModels();
+      });
+    });
+    actions.append(edit, remove);
+    item.append(actions);
+    els.cloudList.append(item);
   }
 }
 
+async function refreshCloudProviders() {
+  try {
+    const response = await fetch("/api/cloud/providers", { cache: "no-store" });
+    cloudProviders = (await response.json()).providers || [];
+  } catch {
+    cloudProviders = [];
+  }
+  renderCloudProviders();
+}
+
+async function openCloudDialog() {
+  clearCloudForm();
+  await refreshCloudProviders();
+  if (!els.cloudDialog.open) els.cloudDialog.showModal();
+}
+
+async function testCloudForm() {
+  const baseUrl = els.cloudBase.value.trim();
+  const model = els.cloudModel.value.trim();
+  if (!baseUrl) {
+    els.cloudHint.textContent = "先填 Base URL";
+    return;
+  }
+  els.cloudTest.disabled = true;
+  els.cloudHint.textContent = "测试中…";
+  try {
+    const result = await postJson("/api/cloud/test", {
+      base_url: baseUrl,
+      model,
+      api_key: els.cloudKey.value.trim(),
+    });
+    els.cloudHint.textContent = result.ok
+      ? `${result.message}${result.models && result.models.length ? "；模型：" + result.models.slice(0, 8).join("、") : ""}`
+      : result.message;
+  } catch (error) {
+    els.cloudHint.textContent = `测试失败：${error.message}`;
+  } finally {
+    els.cloudTest.disabled = false;
+  }
+}
+
+async function saveCloudForm() {
+  const payload = {
+    id: editingCloudId || undefined,
+    name: els.cloudName.value.trim(),
+    base_url: els.cloudBase.value.trim(),
+    api_key: els.cloudKey.value.trim(),
+    model: els.cloudModel.value.trim(),
+  };
+  if (!payload.base_url || !payload.model) {
+    els.cloudHint.textContent = "Base URL 和模型名都要填";
+    return;
+  }
+  els.cloudSave.disabled = true;
+  try {
+    const result = await postJson("/api/cloud/providers", payload);
+    showNotice(result.message, result.ok ? "ok" : "error");
+    els.cloudHint.textContent = result.message;
+    if (result.ok) {
+      clearCloudForm();
+      await refreshCloudProviders();
+      await loadChatModels();
+    }
+  } catch (error) {
+    els.cloudHint.textContent = `保存失败：${error.message}`;
+  } finally {
+    els.cloudSave.disabled = false;
+  }
+}
 function formatSize(bytes) {
   const size = Number(bytes) || 0;
   if (size < 1024) return `${size} B`;
@@ -982,6 +1164,11 @@ async function sendChat() {
   const text = els.chatInput.value.trim();
   if (!text && !chatPending.length) return;
 
+  const target = selectedChatTarget();
+  if (target.kind === "cloud" && chatPending.length) {
+    toast("云端对话暂不支持附件，请切回本机模型", "error");
+    return;
+  }
   const chat = currentChat() || newChatSession();
   const attachmentsMeta = chatPending.map(({ name, size, kind }) => ({ name, size, kind }));
   const payloadAttachments = chatPending;
@@ -1000,7 +1187,7 @@ async function sendChat() {
   const apiMessages = chat.messages.map((message) => ({
     role: message.role,
     content: message.formatted || message.content,
-    ...(message === userMessage && payloadAttachments.length
+    ...(target.kind !== "cloud" && message === userMessage && payloadAttachments.length
       ? { attachments: payloadAttachments }
       : {}),
   }));
@@ -1020,18 +1207,25 @@ async function sendChat() {
 
   const assistant = { role: "assistant", content: "", streaming: true };
   try {
-    const start = await postJson("/api/chat/stream", {
-      model: els.chatModel.value || "qwen3.5:9b",
-      messages: apiMessages,
-    });
+    const start = target.kind === "cloud"
+      ? await postJson("/api/cloud/chat/stream", {
+        provider: target.provider,
+        model: target.model,
+        messages: apiMessages.map(({ role, content }) => ({ role, content })),
+      })
+      : await postJson("/api/chat/stream", {
+        model: target.model,
+        messages: apiMessages,
+      });
     if (!start.ok) throw new Error(start.message || "提交失败");
+    const statusUrl = target.kind === "cloud" ? "/api/cloud/chat/status" : "/api/chat/status";
 
     chat.messages.push(assistant);
     renderChat();
 
     for (;;) {
       await new Promise((resolve) => setTimeout(resolve, 300));
-      const response = await fetch(`/api/chat/status?id=${encodeURIComponent(start.id)}`,
+      const response = await fetch(`${statusUrl}?id=${encodeURIComponent(start.id)}`,
         { cache: "no-store" });
       const data = await response.json();
       if (!data.ok) throw new Error(data.message || "状态查询失败");
@@ -1222,7 +1416,7 @@ function applyStageView(view) {
     loadGalleryView();
   }
   if (view === "chat") {
-    ensureChatModels();
+    loadChatModels();
     renderChatSidebar();
     renderChat();
   }
@@ -1947,6 +2141,12 @@ els.chatInput.addEventListener("keydown", (event) => {
   }
 });
 els.chatModels.addEventListener("click", openOllamaDialog);
+els.chatCloud.addEventListener("click", openCloudDialog);
+els.chatModel.addEventListener("change", () => {
+  localStorage.setItem("console-chat-model", els.chatModel.value);
+});
+els.cloudTest.addEventListener("click", testCloudForm);
+els.cloudSave.addEventListener("click", saveCloudForm);
 els.chatClear.addEventListener("click", () => {
   const chat = currentChat();
   if (!chat || !chat.messages.length) return;
@@ -2642,6 +2842,9 @@ if (params.get("chatdemo") === "1") {
     renderChatSidebar();
   }, 1300);
 }
+if (params.get("cloud") === "1") {
+  setTimeout(openCloudDialog, 1200);
+}
 if (params.get("gallery") === "1") {
   setTimeout(() => applyStageView("gallery"), 1400);
 }
@@ -2713,6 +2916,11 @@ initTheme();
 syncArtSize();
 syncArtScroll();
 startLoop();
+
+
+
+
+
 
 
 

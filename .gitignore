@@ -8,3 +8,4 @@ build/
 dist/
 *.spec
 app-preview.png
+data/cloud.json

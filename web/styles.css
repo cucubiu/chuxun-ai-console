@@ -2773,3 +2773,47 @@ body[data-art="on"] .art-hint { opacity: 1; }
 .gen__hint { color: var(--text-mute); font-size: 10.5px; }
 
 .gen__translate select:disabled { opacity: 0.55; }
+
+/* ---------------- 云端模型 ---------------- */
+.dialog--cloud { width: min(820px, calc(100vw - 40px)); max-width: none; }
+
+.cloud-body {
+  display: grid;
+  grid-template-columns: 240px 1fr;
+  gap: 16px;
+}
+
+.cloud-list { display: flex; flex-direction: column; gap: 6px; max-height: 48vh; overflow-y: auto; }
+
+.cloud-item {
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-2);
+  font-size: 11.5px;
+}
+
+.cloud-item strong { display: block; color: var(--text); font-size: 12px; }
+.cloud-item span { display: block; margin-top: 2px; color: var(--text-mute); font-family: var(--mono); font-size: 10px; word-break: break-all; }
+.cloud-item .cloud-item-actions { display: flex; gap: 6px; margin-top: 6px; }
+.cloud-item button { padding: 2px 7px; font-size: 10.5px; }
+
+.cloud-form { display: flex; flex-direction: column; gap: 8px; }
+.cloud-form label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--text-dim); }
+.cloud-form input {
+  padding: 7px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--bg-soft);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+.cloud-form input:focus { outline: none; border-color: var(--accent); }
+.cloud-actions { display: flex; gap: 8px; margin-top: 2px; }
+.cloud-hint { margin: 0; font-size: 10.5px; line-height: 1.6; color: var(--text-mute); }
+
+@media (max-width: 720px) {
+  .cloud-body { grid-template-columns: 1fr; }
+  .cloud-list { max-height: 22vh; }
+}
