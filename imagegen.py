@@ -23,6 +23,8 @@ from pathlib import Path
 import ctypes
 from ctypes import wintypes
 
+import cloud
+
 import actions
 
 COMFY = "http://127.0.0.1:8188"
@@ -677,6 +679,20 @@ def translate_models() -> dict:
             "family": ((item.get("details") or {}).get("family") or ""),
         })
     models.sort(key=lambda m: (not m["loaded"], m["size"]))
+    try:
+        for item in cloud.list_providers().get("providers") or []:
+            models.append({
+                "name": f"cloud:{item['id']}",
+                "label": f"{item['name']} · {item['model']}",
+                "kind": "cloud",
+                "provider": item["id"],
+                "model": item["model"],
+                "loaded": False,
+                "size": 0,
+                "family": "cloud",
+            })
+    except (OSError, ValueError):
+        pass
     return {"ok": True, "models": models}
 
 
@@ -706,6 +722,17 @@ def translate(prompt: str, model: str | None = None) -> dict:
     text = (prompt or "").strip()
     if not text:
         return {"ok": False, "message": "提示词为空"}
+
+    if model and model.startswith("cloud:"):
+        provider_id = model.split(":", 1)[1]
+        result = cloud.chat_with(provider_id, [
+            {"role": "user", "content": f"{TRANSLATE_PROMPT}\n\n{text}"},
+        ], temperature=0.1)
+        if not result.get("ok"):
+            return {"ok": False, "message": f"云端翻译失败：{result.get('message')}"}
+        answer = (result.get("text") or "").strip().strip('"').strip("'").strip("`").strip()
+        return {"ok": True, "prompt": answer, "model": f"云端 · {result.get('model')}"}
+
     model = _translate_model(model)
     if not model:
         return {"ok": False, "message": "本机没有可用的翻译模型（需要 Ollama 的对话模型），请手动翻译成英文"}
@@ -725,4 +752,8 @@ def translate(prompt: str, model: str | None = None) -> dict:
     if not result:
         return {"ok": False, "message": "翻译模型没有输出"}
     return {"ok": True, "prompt": result, "model": model}
+
+
+
+
 

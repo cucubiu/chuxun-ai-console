@@ -2817,3 +2817,16 @@ body[data-art="on"] .art-hint { opacity: 1; }
   .cloud-body { grid-template-columns: 1fr; }
   .cloud-list { max-height: 22vh; }
 }
+
+.bot__cloud {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.bot__cloud .gen__hint { margin-left: auto; }

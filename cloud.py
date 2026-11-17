@@ -270,4 +270,28 @@ def status(job_id: str) -> dict:
             "model": job["model"],
             "provider": job["provider"],
         }}
+def get_provider(provider_id: str) -> dict | None:
+    """供 imagegen / bot 使用；包含 key，不要返回给前端。"""
+    return _provider(provider_id)
 
+
+def chat_with(provider_id: str, messages: list[dict], model: str | None = None,
+              temperature: float = 0.2, max_tokens: int | None = None) -> dict:
+    provider = _provider(provider_id)
+    if not provider:
+        return {"ok": False, "message": "云端配置不存在"}
+    try:
+        text = chat_once(provider, messages, model or provider.get("model"),
+                         temperature=temperature, max_tokens=max_tokens)
+    except urllib.error.HTTPError as exc:
+        detail = ""
+        try:
+            detail = exc.read().decode("utf-8", "replace")[:300]
+        except OSError:
+            pass
+        return {"ok": False, "message": f"HTTP {exc.code} {detail}"}
+    except (OSError, ValueError, urllib.error.URLError) as exc:
+        return {"ok": False, "message": f"连接失败：{exc}"}
+    if not text.strip():
+        return {"ok": False, "message": "云端模型没有输出"}
+    return {"ok": True, "text": text, "provider": provider.get("name"), "model": model or provider.get("model")}

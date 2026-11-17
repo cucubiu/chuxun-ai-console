@@ -108,9 +108,10 @@ AstrBot 卡片默认打开控制台自己的「机器人」面板，把「强相
 - **日志**：直接读 `AstrBot-master/data/logs/astrbot.log` 尾部，不用切到它的 WebUI。
 - **预热 / 刷新 / 原生界面**：模型没进显存时可以先预热；需要完整插件管理时再切原生界面。
 - **清空记忆**：停 AstrBot → 备份 `data_v4.db` → 删除 `conversations`（LLM 上下文）和 `platform_message_history`（QQ 原始消息）→ 重启。旧脚本只删 conversations，且不重启，所以机器人还能把历史读回来。
+- **云端模式**：机器人面板「云端：」选一个 OpenAI 兼容 provider → 切到云端；会把 provider 写进 `cmd_config.json` 的 `provider_sources`，把 `qwen-bot` 指过去。切回 9B/4B 会恢复 `ollama-local`。
 - **卸载 = 真停服务**：AstrBot 卡片的「卸载」会结束整棵进程树（约 3 个进程）并卸 9B/4B，不只是 `ollama stop`；QQ 机器人会立即停止回复。
 
-后端接口：`GET /api/bot/info`、`GET /api/bot/logs?lines=`、`POST /api/bot/mode`、`POST /api/bot/warm`、`POST /api/bot/clear`。
+后端接口：`GET /api/bot/info`、`GET /api/bot/logs?lines=`、`POST /api/bot/mode`、`POST /api/bot/warm`、`POST /api/bot/clear`、`POST /api/bot/cloud`。
 
 两个改动值得记：
 
@@ -173,9 +174,9 @@ Ollama 卡片的原生聊天里点「☁ 云端」，可以加任何 OpenAI Chat
 | 服务 | 云端 LLM |
 |---|---|
 | Ollama 卡片（原生聊天） | ✅ 已接入，模型下拉里直接选 |
-| 翻译（生图卡片） | ⏸ 目前仍只认本机 Ollama；云端可后续接同一个 provider 列表 |
+| 翻译（生图卡片） | ✅ 已接：中→英下拉里会列出云端 provider |
 | AI 工作台 | ❌ 它的 server.py 直接调 Ollama；要改工作台自己的 provider |
-| AstrBot | ⚠️ 它本身支持 OpenAI 兼容 provider，要到它的 WebUI/配置里加，控制台暂未接管 |
+| AstrBot | ✅ 机器人面板「云端：」选 provider 后切到云端模式；切回 9B/4B 恢复本地源 |
 | ComfyUI / VCClient | ❌ 图像/音频服务，不吃 LLM |
 
 接口：`GET/POST /api/cloud/providers`、`POST /api/cloud/providers/delete`、`POST /api/cloud/test`、`POST /api/cloud/chat/stream`、`GET /api/cloud/chat/status?id=`。
@@ -185,7 +186,8 @@ Ollama 卡片的原生聊天里点「☁ 云端」，可以加任何 OpenAI Chat
 
 第二套"三栏布局"评估后没有单独做——现有分屏已经能承担工作区，另起一套只会多一份维护。改成把工作状态补进分屏：
 
-- 面板左侧新增**服务图标栏**：点图标直接切换服务，图标角上的小点是实时状态（绿/黄/红）\n- 图标上**右键**：一键加载 / 卸载显存（全屏模式下不用退出也能卸）
+- 面板左侧新增**服务图标栏**：点图标直接切换服务，图标角上的小点是实时状态（绿/黄/红）
+- 图标上**右键**：一键加载 / 卸载显存（全屏模式下不用退出也能卸）
 - 顶部「全屏」：一键把左侧控制台收到 0，再点恢复（宽度记忆）
 - 服务没起来时，面板里直接给「加载这个服务」按钮，起来后自动换成真实界面
 - Ollama 这种没有网页界面的服务，面板里给「查看模型清单」
@@ -338,6 +340,8 @@ console/
 - P1 的「加载」对 ComfyUI 只保证进程起来，具体模型的加载仍由第一次出图触发
 - VCClient 没有卸载接口，卸载 = 结束进程（会中断正在用的变声）
 - 受保护进程读不到名字和图标，用占位图 + pid 显示
+
+
 
 
 

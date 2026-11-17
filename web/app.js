@@ -37,6 +37,8 @@ const els = {
   botLogsPath: document.getElementById("bot-logs-path"),
   botWarm: document.getElementById("bot-warm"),
   botClear: document.getElementById("bot-clear"),
+  botCloudSelect: document.getElementById("bot-cloud-select"),
+  botCloudGo: document.getElementById("bot-cloud-go"),
   botRefresh: document.getElementById("bot-refresh"),
   botNative: document.getElementById("bot-native"),
 
@@ -1265,6 +1267,36 @@ async function sendChat() {
   }
 }
 
+async function refreshBotCloudOptions() {
+  let providers = [];
+  try {
+    const response = await fetch("/api/cloud/providers", { cache: "no-store" });
+    providers = (await response.json()).providers || [];
+  } catch {
+    providers = [];
+  }
+  const current = els.botCloudSelect.value;
+  els.botCloudSelect.innerHTML = "";
+  if (!providers.length) {
+    const option = document.createElement("option");
+    option.value = "";
+    option.textContent = "无云端配置";
+    els.botCloudSelect.append(option);
+    els.botCloudGo.disabled = true;
+    return;
+  }
+  els.botCloudGo.disabled = false;
+  for (const provider of providers) {
+    const option = document.createElement("option");
+    option.value = provider.id;
+    option.textContent = `${provider.name} · ${provider.model}`;
+    els.botCloudSelect.append(option);
+  }
+  if ([...els.botCloudSelect.options].some((option) => option.value === current)) {
+    els.botCloudSelect.value = current;
+  }
+}
+
 function stopBotPoll() {
   if (botPollTimer) {
     clearInterval(botPollTimer);
@@ -1278,11 +1310,13 @@ function botModeButtons(disabled) {
 
 function renderBot(bot) {
   els.botTitle.textContent = `${bot.label} · ${bot.model}`;
-  els.botSub.textContent = bot.online
-    ? (bot.loaded
-      ? `AstrBot 在线 · 模型已在显存（${(bot.vram_bytes / 1024 ** 3).toFixed(1)}G）`
-      : "AstrBot 在线 · 模型未加载（QQ 第一条消息要等约 50 秒）")
-    : "AstrBot 离线 · 点右上角「加载这个服务」或原生界面启动";
+  els.botSub.textContent = bot.mode === "cloud"
+    ? `AstrBot 在线 · 云端模式（${bot.provider.api_base || "云端"}），不占本机显存`
+    : (bot.online
+      ? (bot.loaded
+        ? `AstrBot 在线 · 模型已在显存（${(bot.vram_bytes / 1024 ** 3).toFixed(1)}G）`
+        : "AstrBot 在线 · 模型未加载（QQ 第一条消息要等约 50 秒）")
+      : "AstrBot 离线 · 点右上角「加载这个服务」或原生界面启动");
 
   els.botBadges.innerHTML = "";
   const badge = (text, tone) => {
@@ -1293,8 +1327,12 @@ function renderBot(bot) {
     els.botBadges.append(span);
   };
   badge(bot.online ? "机器人在线" : "机器人离线", bot.online ? "ok" : "down");
-  badge(bot.loaded ? "模型已加载" : "模型未加载", bot.loaded ? "ok" : "warn");
+  if (bot.mode !== "cloud") badge(bot.loaded ? "模型已加载" : "模型未加载", bot.loaded ? "ok" : "warn");
   badge(bot.label, "");
+  if (bot.cloud_provider) {
+    const option = [...els.botCloudSelect.options].find((item) => item.value === bot.cloud_provider);
+    if (option) els.botCloudSelect.value = bot.cloud_provider;
+  }
 
   for (const button of els.botModes.children) {
     button.classList.toggle("is-active", button.dataset.mode === bot.mode);
@@ -1342,6 +1380,7 @@ async function loadBot() {
       fetch("/api/bot/logs?lines=40", { cache: "no-store" }).then((r) => r.json()),
     ]);
     if (!infoRes.ok) throw new Error(infoRes.message || "读取失败");
+    if (!els.botCloudSelect.options.length) await refreshBotCloudOptions();
     renderBot(infoRes.bot);
     if (logRes.ok) {
       els.botLogs.textContent = logRes.lines.join("\n");
@@ -1352,12 +1391,12 @@ async function loadBot() {
   }
 }
 
-async function waitForBotReady() {
+async function waitForBotReady({ needLoaded = true } = {}) {
   for (let i = 0; i < 45; i += 1) {
     await new Promise((resolve) => setTimeout(resolve, 2000));
     try {
       const res = await fetch("/api/bot/info", { cache: "no-store" }).then((r) => r.json());
-      if (res.ok && res.bot.loaded) {
+      if (res.ok && res.bot.online && (!needLoaded || res.bot.loaded)) {
         await loadBot();
         return;
       }
@@ -2065,6 +2104,34 @@ els.botWarm.addEventListener("click", async () => {
   }
 });
 els.botRefresh.addEventListener("click", loadBot);
+els.botCloudGo.addEventListener("click", () => {
+  const providerId = els.botCloudSelect.value;
+  if (!providerId) {
+    showNotice("没有云端配置，先在聊天面板添加", "error");
+    return;
+  }
+  const label = els.botCloudSelect.selectedOptions[0]?.textContent || "云端";
+  askConfirm(`切到云端模式「${label}」？\n会重启 AstrBot（约 20~70 秒），之后不再占本机显存。`, async () => {
+    botSwitching = true;
+    els.botCloudGo.disabled = true;
+    showNotice("正在切到云端模式…");
+    try {
+      const result = await postJson("/api/bot/cloud", { provider: providerId });
+      showNotice(result.message, result.ok ? "ok" : "error");
+      if (result.ok) {
+        await loadBot();
+        await waitForBotReady({ needLoaded: false });
+      }
+    } catch (error) {
+      showNotice(`切换失败：${error.message}`, "error");
+    } finally {
+      botSwitching = false;
+      els.botCloudGo.disabled = false;
+      loadBot();
+      refresh();
+    }
+  });
+});
 els.botClear.addEventListener("click", () => {
   askConfirm("清空所有 QQ 对话/消息记忆？\n会先停止 AstrBot、备份数据库、删除对话和原始消息，然后重启（约 30~60 秒）。", async () => {
     els.botClear.disabled = true;
@@ -2916,6 +2983,7 @@ initTheme();
 syncArtSize();
 syncArtScroll();
 startLoop();
+
 
 
 

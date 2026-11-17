@@ -251,6 +251,13 @@
               </button>
             </div>
 
+            <div class="bot__cloud">
+              <span class="gen__label">云端：</span>
+              <select class="gen__select" id="bot-cloud-select" title="云端 provider"></select>
+              <button class="btn btn--sm" id="bot-cloud-go" type="button">切到云端</button>
+              <span class="gen__hint">切到云端后 AstrBot 不再占本机显存；切回 9B/4B 会恢复本地源</span>
+            </div>
+
             <div class="bot__chain" id="bot-chain"></div>
 
             <div class="bot__actions">
@@ -396,6 +403,7 @@
   <script src="/app.js"></script>
 </body>
 </html>
+
 
 
 

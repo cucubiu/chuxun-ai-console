@@ -452,6 +452,8 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 self._json(bot.warm())
             elif path == "/api/bot/clear":
                 self._json(bot.clear_history())
+            elif path == "/api/bot/cloud":
+                self._json(bot.switch_cloud(payload.get("provider") or ""))
             elif path == "/api/image/translate":
                 self._json(imagegen.translate(payload.get("prompt") or "", payload.get("model") or None))
 
@@ -586,6 +588,7 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
 
 
 
