@@ -315,6 +315,18 @@ build-package.ps1 -Profile portable -OutDir D:\AI\console-dist-public
 
 后端配套：`bot.py` 不再假设 provider 叫 `qwen-bot`，而是按 `provider_sources` 的 `type` 找对话源；模型清单从 `/v1/models` 或 `/api/tags` 现取；切模型只改 `provider.model` 然后重启 AstrBot。接口新增 `GET /api/bot/models`、`POST /api/bot/model`（支持 `dry_run`）。
 
+### 打包版（portable）的边界
+
+| 能力 | 自用档 | 打包版 |
+|---|---|---|
+| 启动本机服务（ComfyUI / AstrBot / 工作台 / VCClient） | 会拉起 | **拒绝**，只连接；`actions.py` 里挡住 |
+| 机器人面板 | 9B/4B 模式卡 | 对话模型下拉（可配 `astrbot_root`） |
+| 生图画廊 | `D:\AI\ComfyUI\output` | `settings.json` 的 `comfyui_output` |
+| 生图 checkpoint | 自动挑 | 面板上「checkpoint」下拉（`GET /api/image/models` 现问 ComfyUI） |
+| 端口 | 固定 | `ollama_port` / `comfyui_port` 同时覆盖环境检测和卡片探活 |
+| 卡片 | 5 张 | 隐藏「AI 工作台 / VCClient」（别人机器上不存在） |
+| 环境检测 | 不显示 | 顶部横幅：几项就绪 + 缺项怎么补 + 重新检测 |
+
 ## 验收记录（2026-11-15 实测）
 
 | 检查项 | 结果 |
@@ -344,6 +356,8 @@ build-package.ps1 -Profile portable -OutDir D:\AI\console-dist-public
 12. **VBScript 里 `sub` 是保留字**：拿它当变量名会让整个脚本解析失败，而 `wscript` 静默不报错——表现是「开机自启什么都没发生」。`autostart.vbs` 因此改名并用 `cscript` 复验过。
 13. **AstrBot 面板不能假设 provider 叫什么**：原来写死 `id=qwen-bot` / `source=ollama-local` / `qwen3.5:9b-bot`，换台机器必然报「配置里找不到」。现在按 `provider_sources.type` 里有没有 `chat_completion` 来找对话 provider（并跳过 `embedding`），模型清单现问 `/v1/models` 或 `/api/tags`。
 14. **打包档不能回退到自用的绝对路径**：`portable` 档下 `astrbot_root` 没配就直接报「还没配置 … 在 settings.json 里填」，而不是悄悄去读 `D:\AI\workspace\AstrBot-master`——否则在别人机器上会给出莫名其妙的错误。
+15. **ComfyUI 的 output 目录写死会让别人的画廊永远是空的**：`imagegen.OUTPUT_DIR` 改成 `output_dir()`，优先取 `settings.json` 的 `comfyui_output`；目录穿越校验也跟着换成新目录。
+16. **`ollama_models()` 查的是 `/api/ps`（已加载进显存的）**，不是 `/api/tags`（已安装的）。环境检测里拿它数模型会误报「一个模型都没有」，要直接读 `/api/tags`。
 9. **冷启动重复点击**：ComfyUI 要 40~100 秒才监听端口，这期间端口是关的，重复点会拉起多个实例抢同一个端口。加了 `_STARTING` 冷却（180 秒）+ 端口检查。
 
 ## 下一步（P2）

@@ -26,10 +26,18 @@ from ctypes import wintypes
 import cloud
 
 import actions
+import profile
 
 COMFY = "http://127.0.0.1:8188"
 OLLAMA = "http://127.0.0.1:11434"
-OUTPUT_DIR = Path(r"D:\AI\ComfyUI\output")
+OUTPUT_DIR = Path(r"D:\AI\ComfyUI\output")  # 自用默认；portable 档用 output_dir() 取 settings
+
+
+def output_dir() -> Path:
+    """ComfyUI 的 output 目录。打包档由 settings.json 的 comfyui_output 指定——
+    别人的 ComfyUI 不会装在我们的 D:\\AI 下面，不配置的话画廊永远是空的。"""
+    custom = profile.get("comfyui_output")
+    return Path(str(custom)) if custom else OUTPUT_DIR
 
 HIRES_MAX_PIXELS = 1536 * 1536
 SDXL_NEG = ("lowres, blurry, bad anatomy, extra fingers, extra limbs, watermark, text, "
@@ -95,16 +103,42 @@ def pick_zimage():
     return ("z_image_turbo_bf16.safetensors", "qwen_3_4b.safetensors", "ae.safetensors")
 
 
-def pick_checkpoint() -> str:
+def pick_checkpoint(preferred: str | None = None) -> str:
     try:
         info = _comfy_get("/object_info/CheckpointLoaderSimple")
         names = info["CheckpointLoaderSimple"]["input"]["required"]["ckpt_name"][0]
+        if preferred and preferred in names:
+            return preferred
         for pref in ("Juggernaut-XL_v9.safetensors", "sd_xl_base_1.0.safetensors"):
             if pref in names:
                 return pref
         return names[0] if names else ""
     except (OSError, urllib.error.URLError, KeyError, IndexError, TypeError):
         return ""
+
+
+def catalog() -> dict:
+    """前端下拉用：这台 ComfyUI 上真正可用的引擎和 checkpoint（现问，不猜）。"""
+    if not comfy_alive():
+        return {
+            "ok": False,
+            "message": "ComfyUI 没在运行",
+            "engines": {"zimage": False, "sdxl": False},
+            "checkpoints": [],
+            "output_dir": str(output_dir()),
+        }
+    try:
+        info = _comfy_get("/object_info/CheckpointLoaderSimple")
+        checkpoints = info["CheckpointLoaderSimple"]["input"]["required"]["ckpt_name"][0] or []
+    except (OSError, urllib.error.URLError, KeyError, IndexError, TypeError):
+        checkpoints = []
+    return {
+        "ok": True,
+        "engines": engines_available(),
+        "checkpoints": list(checkpoints),
+        "default": pick_checkpoint(),
+        "output_dir": str(output_dir()),
+    }
 
 
 def engines_available() -> dict:
@@ -260,6 +294,11 @@ def _free_ollama_vram(job: dict) -> None:
 def _ensure_comfy(job: dict) -> bool:
     if comfy_alive(2):
         return True
+    if profile.IS_PORTABLE:
+        # 打包版不拉别人的 ComfyUI：别在这里等 4 分钟，直接说清楚
+        _update(job, state="error",
+                message="ComfyUI 没在运行。打包版不替你启动它——请先自己启动 ComfyUI 再试")
+        return False
     _update(job, message="启动 ComfyUI（冷启动约 1 分钟）…")
     actions.load_service("comfyui")
     deadline = time.time() + 240
@@ -350,7 +389,8 @@ def _run_job(job: dict, params: dict) -> None:
             label = "Z-Image Turbo"
         else:
             wf, out_w, out_h = _wf_sdxl(
-                pick_checkpoint(), params["prompt"], params["width"], params["height"],
+                pick_checkpoint(params.get("checkpoint")), params["prompt"],
+                params["width"], params["height"],
                 params["seed"], params["hires"])
             label = "SDXL"
 
@@ -401,6 +441,7 @@ def start(payload: dict) -> dict:
         "width": width,
         "height": height,
         "engine": (payload.get("engine") or "auto").lower(),
+        "checkpoint": (payload.get("checkpoint") or "").strip(),
         "hires": bool(payload.get("hires", True)),
         "seed": seed,
     }
@@ -458,7 +499,7 @@ def status(job_id: str) -> dict:
 
 def gallery(limit: int = 12) -> list[dict]:
     try:
-        files = [p for p in OUTPUT_DIR.iterdir() if p.suffix.lower() in (".png", ".jpg", ".webp")]
+        files = [p for p in output_dir().iterdir() if p.suffix.lower() in (".png", ".jpg", ".webp")]
     except OSError:
         return []
     files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
@@ -542,9 +583,9 @@ def resolve_image(name: str) -> Path | None:
     """只允许 output 目录下的文件，防目录穿越。"""
     if not name or "/" in name or "\\" in name or ".." in name:
         return None
-    path = (OUTPUT_DIR / name).resolve()
+    path = (output_dir() / name).resolve()
     try:
-        path.relative_to(OUTPUT_DIR.resolve())
+        path.relative_to(output_dir().resolve())
     except ValueError:
         return None
     return path if path.is_file() else None

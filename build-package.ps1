@@ -91,8 +91,11 @@ Write-Host "      档位：$Profile"
 if ($Profile -eq "portable") {
     $sample = @"
 {
-  "_说明": "把下面的路径改成你机器上的真实路径，保存为同目录的 settings.json 后重启本程序",
-  "astrbot_root": "D:\\你的\\AstrBot-main"
+  "_说明": "把下面的值改成你机器上的真实情况，保存为同目录的 settings.json 后重启本程序；用不到的键可以删掉",
+  "astrbot_root": "D:\\你的\\AstrBot-main",
+  "comfyui_output": "D:\\你的\\ComfyUI\\output",
+  "ollama_port": 11434,
+  "comfyui_port": 8188
 }
 "@
     Set-Content -LiteralPath (Join-Path $target "settings.example.json") -Value $sample -Encoding utf8BOM
@@ -146,8 +149,11 @@ if ($Profile -eq "portable") {
 
 第一次打开的步骤
   1. 把 settings.example.json 复制成 settings.json
-  2. 只有 AstrBot 需要填：astrbot_root 指向你机器上 AstrBot 的安装目录
-     （到包含 main.py 的那一层）。Ollama / ComfyUI 走默认端口，一般不用填。
+  2. 按你的情况填（用不到的键删掉即可）：
+       astrbot_root    AstrBot 安装目录（到包含 main.py 的那一层）
+       comfyui_output  ComfyUI 的 output 目录 —— 不填就看不到画廊里的图
+       ollama_port     Ollama 端口，默认 11434
+       comfyui_port    ComfyUI 端口，默认 8188
   3. 双击「打开面板.vbs」，页面顶部会显示「环境检测：几项就绪」，缺什么会直接
      告诉你下一步怎么做。改完 settings.json 后点一下横幅上的「重新检测」。
 

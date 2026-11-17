@@ -343,6 +343,8 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 self._json(imagegen.status((query.get("id") or [""])[0]))
             elif path == "/api/image/translate/models":
                 self._json(imagegen.translate_models())
+            elif path == "/api/image/models":
+                self._json(imagegen.catalog())
             elif path == "/api/chat/status":
                 query = parse_qs(urlparse(self.path).query)
                 self._json(chat.status((query.get("id") or [""])[0]))

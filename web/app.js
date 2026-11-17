@@ -1,6 +1,8 @@
 /* 本地 AI 控制台 · 前端逻辑（无框架、无构建，改完刷新即生效） */
 
 const REFRESH_MS = 3000;
+// 打包档不显示这两张卡：它们是本项目另一套自用程序，别人的机器上不存在
+const SELF_ONLY_SERVICES = new Set(["workbench", "vcclient"]);
 const STATUS_TEXT = { online: "在线", degraded: "无响应", offline: "离线" };
 const METER_HINTS = {
   vram: {
@@ -52,6 +54,7 @@ const els = {
   genSize: document.getElementById("gen-size"),
   genHires: document.getElementById("gen-hires"),
   genEngine: document.getElementById("gen-engine"),
+  genCheckpoint: document.getElementById("gen-checkpoint"),
   genRun: document.getElementById("gen-run"),
   genStatus: document.getElementById("gen-status"),
   genEmpty: document.getElementById("gen-empty"),
@@ -1456,9 +1459,38 @@ function renderBot(bot) {
   els.botLogsPath.textContent = bot.log_path;
 }
 
+// 生图：checkpoint 下拉 —— 现问 ComfyUI 装了哪些，不猜
+async function loadImageCatalog() {
+  if (!els.genCheckpoint) return;
+  let data;
+  try {
+    data = await fetch("/api/image/models", { cache: "no-store" }).then((r) => r.json());
+  } catch (error) {
+    els.genCheckpoint.hidden = true;
+    return;
+  }
+  const list = data.checkpoints || [];
+  if (!data.ok || !list.length) {
+    els.genCheckpoint.hidden = true;
+    els.genCheckpoint.innerHTML = "";
+    return;
+  }
+  const previous = els.genCheckpoint.value;
+  els.genCheckpoint.innerHTML = "";
+  for (const name of list) {
+    const option = document.createElement("option");
+    option.value = name;
+    option.textContent = name.replace(/\.safetensors$/i, "");
+    els.genCheckpoint.append(option);
+  }
+  const target = list.includes(previous) ? previous : (data.default || list[0]);
+  els.genCheckpoint.value = target;
+  els.genCheckpoint.title = `SDXL checkpoint · 输出目录 ${data.output_dir || "?"}`;
+  els.genCheckpoint.hidden = false;
+}
+
 // 打包档：进来先做一次环境体检，把「缺什么、怎么补」直接摆在最上面
-async function loadEnv() {
-  if (!els.envBanner) return;
+async function loadEnv() {  if (!els.envBanner) return;
   let env;
   try {
     env = await fetch("/api/env", { cache: "no-store" }).then((r) => r.json());
@@ -1584,6 +1616,7 @@ function applyStageView(view) {
   stageView = view;
   els.stage.dataset.view = view;
   els.genPanel.hidden = view !== "gen";
+  if (view === "gen") loadImageCatalog();
   els.chatPanel.hidden = view !== "chat";
   els.galleryView.hidden = view !== "gallery";
   els.botPanel.hidden = view !== "bot";
@@ -1795,6 +1828,7 @@ function currentGenParams() {
     width: Number(size?.dataset.w || 1024),
     height: Number(size?.dataset.h || 1024),
     engine: els.genEngine.value,
+    checkpoint: els.genCheckpoint && !els.genCheckpoint.hidden ? els.genCheckpoint.value : "",
     hires: els.genHires.checked,
     seed: els.genSeed.value ? Number(els.genSeed.value) : 0,
   };
@@ -2672,21 +2706,34 @@ function updateRing(kind, ratio, warn, danger) {
 /* ------------------------------------------------------------ 渲染整页 */
 function render(data) {
   const { summary, services, vram, memory, host, version, ts, limits } = data;
+  const portable = data.profile === "portable";
+
+  let visible = services;
+  if (portable) {
+    // 「AI 工作台」「VCClient」是本项目另一套自用程序，别人的机器上没有，别占位置
+    visible = services.filter((service) => !SELF_ONLY_SERVICES.has(service.key));
+  }
 
   for (const service of services) {
     serviceMap.set(service.key, service);
+    if (portable && SELF_ONLY_SERVICES.has(service.key)) continue;
     updateCard(ensureCard(service), service);
   }
 
-  const total = summary.total || services.length;
-  els.pill.textContent = `${summary.online}/${total} 在线`;
+  const total = portable ? visible.length : (summary.total || services.length);
+  const onlineCount = portable
+    ? visible.filter((item) => item.status === "online").length
+    : summary.online;
+  els.pill.textContent = `${onlineCount}/${total} 在线`;
   els.pill.dataset.tone =
-    summary.online === total ? "ok" : summary.online > 0 ? "warn" : "down";
+    onlineCount === total ? "ok" : onlineCount > 0 ? "warn" : "down";
 
   els.metaHost.textContent = `${host.name} · ${host.platform}`;
   els.metaUpdated.textContent = `更新于 ${fmtClock(ts)}`;
   els.metaVersion.textContent = `console v${version} · python ${host.python}`;
-  els.footMeta.textContent = `${summary.online} 在线 · ${summary.degraded} 半通 · ${summary.offline} 离线 · 每 ${REFRESH_MS / 1000}s 自动探测`;
+  els.footMeta.textContent = portable
+    ? `${visible.length} 个服务 · ${onlineCount} 在线 · 每 ${REFRESH_MS / 1000}s 自动探测（打包版只连接，不启动）`
+    : `${summary.online} 在线 · ${summary.degraded} 半通 · ${summary.offline} 离线 · 每 ${REFRESH_MS / 1000}s 自动探测`;
 
   renderMeter("vram", vram, {
     warn: limits?.vram_warn ?? 0.7,
