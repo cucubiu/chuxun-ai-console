@@ -170,6 +170,21 @@ SERVICES: list[dict] = [
     },
 ]
 
+# ---------------------------------------------------------------- 端口覆盖（打包档）
+# 别人的 Ollama / ComfyUI 可能不在默认端口：settings.json 里写 ollama_port / comfyui_port
+# 就能同时影响「环境检测」和「卡片探活」，不至于说明和实现对不上。
+# 自用档没有 settings.json，这段完全不生效。
+try:
+    import profile as _profile
+
+    for _service in SERVICES:
+        _custom = _profile.get(f"{_service['key']}_port")
+        if _custom:
+            _service["port"] = int(_custom)
+            _service["ui"] = f"http://127.0.0.1:{_service['port']}"
+except (ImportError, TypeError, ValueError):
+    pass
+
 _override = os.environ.get("CONSOLE_SERVICES_JSON")
 if _override:
     try:

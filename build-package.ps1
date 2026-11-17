@@ -19,7 +19,9 @@ param(
     [switch]$NoDeps,
     # self = 自用（模式卡、D:\AI 绝对路径照旧）；portable = 打包给别人（不预设模型、路径靠 settings.json）
     [ValidateSet("self", "portable")]
-    [string]$Profile = "self"
+    [string]$Profile = "self",
+    # 顺手打一个绿色版 zip（给别人发的时候用）
+    [switch]$Zip
 )
 
 $ErrorActionPreference = "Stop"
@@ -102,13 +104,12 @@ $readme = @"
 ================================
 
 怎么用
-  双击桌面图标「本地AI控制台」→ 默认浏览器自动打开 http://127.0.0.1:9000/
-  也可以直接双击本目录的「打开面板.vbs」，效果一样，而且不会闪一下黑窗口。
-  （直接双击「$Name.exe」也能用，只是会留一个控制台窗口，关窗即停。）
+  先解压，再双击「打开面板.vbs」→ 默认浏览器自动打开 http://127.0.0.1:9000/
+  （别在压缩包里直接双击运行；直接双击「$Name.exe」也行，只是会留一个控制台窗口，关窗即停。）
 
 开机自启
-  开机时已经静默拉起（没有窗口、不开浏览器），由 autostart.vbs 负责。
-  所以开机后直接双击图标就行，不用等它启动。
+  自用档：开机时已经静默拉起（没有窗口、不开浏览器），由 autostart.vbs 负责。
+  这个包里不含自启脚本，也不会往系统里塞任何东西。
 
 停止
   双击「停止控制台.bat」。
@@ -127,8 +128,9 @@ $readme = @"
   后端零第三方依赖。
 
 注意
-  这个包不需要装 Python，但它读的服务路径来自 config.py 里的绝对路径
-  （D:\AI\...）。换机器用之前，先把那些路径改成那边实际的路径。
+  这个包不需要装 Python。机器人（AstrBot）的目录通过 settings.json 指定；
+  Ollama / ComfyUI 按默认端口探测（11434 / 8188），端口不同可以改 settings.json；
+  「AI 工作台」和「VCClient」是本项目另一套自用程序，别人的机器上没有这两张卡片属正常。
 
 重新打包
   在源码目录运行：powershell -ExecutionPolicy Bypass -File .\build-package.ps1
@@ -136,13 +138,28 @@ $readme = @"
 if ($Profile -eq "portable") {
     $readme += @"
 
-给别人用的这一份（portable 档）
-  1. 把 settings.example.json 复制成 settings.json，把 astrbot_root 改成你机器上
-     AstrBot 的安装目录（到包含 main.py 的那一层）
-  2. 重启本程序，机器人面板会自动读出你自己 AstrBot 配置里的对话 provider，
-     以及这条 provider 上真正可用的模型
-  3. 不预设「聊天模式 / 游戏模式」：换模型就用面板上的「对话模型」下拉，切换后
-     AstrBot 会自动重启生效
+需要你自己先准备的（这个程序不替你装，也装不了）
+  · Ollama（必需，用来跑模型）：装好后至少要拉一个对话模型，例如
+      ollama pull qwen2.5:7b
+  · ComfyUI（可选，只在要生图时需要）：自己启动它，本程序只负责发现和连接
+  · AstrBot（可选，只在要 QQ 机器人时需要）：装好后把目录填进 settings.json
+
+第一次打开的步骤
+  1. 把 settings.example.json 复制成 settings.json
+  2. 只有 AstrBot 需要填：astrbot_root 指向你机器上 AstrBot 的安装目录
+     （到包含 main.py 的那一层）。Ollama / ComfyUI 走默认端口，一般不用填。
+  3. 双击「打开面板.vbs」，页面顶部会显示「环境检测：几项就绪」，缺什么会直接
+     告诉你下一步怎么做。改完 settings.json 后点一下横幅上的「重新检测」。
+
+关于杀毒软件
+  本程序没有数字签名（个人项目），PyInstaller 打出来的 exe 有一定概率被
+  Windows Defender 或 360 误报。被拦时选「允许运行」/ 加入白名单即可；
+  程序不会联网上传任何东西，所有操作都在本机 127.0.0.1 上。
+
+这一份做了什么、没做什么
+  做：并发探活各个本地服务（以端口为准）、聚合显存/内存、托管网页界面。
+  没做：不打包 ComfyUI / Ollama / 模型，不带显卡驱动相关环境，
+        不替你启动或安装任何服务（所以 N 卡、A 卡都能用，各跑各的环境）。
 "@
 }
 
@@ -184,6 +201,14 @@ $files = Get-ChildItem $target -Recurse -File
 $size = ($files | Measure-Object Length -Sum).Sum
 Write-Host ("[4/4] 完成：{0}" -f $exe)
 Write-Host ("      体积 {0:N1} MB / {1} 个文件" -f ($size / 1MB), $files.Count)
+
+if ($Zip) {
+    $zipName = "$Name-绿色版.zip"
+    $zipPath = Join-Path $OutDir $zipName
+    if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+    Compress-Archive -LiteralPath $target -DestinationPath $zipPath -CompressionLevel Optimal
+    Write-Host ("      压缩包：{0}（{1:N1} MB）" -f $zipPath, ((Get-Item $zipPath).Length / 1MB))
+}
 Write-Host ""
 Write-Host "验证命令（不要用 Get-NetTCPConnection，权限不足时会整条失败）："
 Write-Host '  $c = New-Object System.Net.Sockets.TcpClient; $c.Connect("127.0.0.1",9000); $c.Close()'

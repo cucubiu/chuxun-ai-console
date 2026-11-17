@@ -45,6 +45,7 @@ const els = {
   botModelHint: document.getElementById("bot-model-hint"),
   botRefresh: document.getElementById("bot-refresh"),
   botNative: document.getElementById("bot-native"),
+  envBanner: document.getElementById("env-banner"),
 
   genPanel: document.getElementById("gen-panel"),
   genPrompt: document.getElementById("gen-prompt"),
@@ -1453,6 +1454,51 @@ function renderBot(bot) {
   els.botChain.append(note);
 
   els.botLogsPath.textContent = bot.log_path;
+}
+
+// 打包档：进来先做一次环境体检，把「缺什么、怎么补」直接摆在最上面
+async function loadEnv() {
+  if (!els.envBanner) return;
+  let env;
+  try {
+    env = await fetch("/api/env", { cache: "no-store" }).then((r) => r.json());
+  } catch (error) {
+    return;
+  }
+  if (env.profile !== "portable") {
+    els.envBanner.hidden = true;
+    return;
+  }
+  const items = env.items || [];
+  const bad = items.filter((item) => item.status !== "ok");
+
+  const head = document.createElement("div");
+  head.className = "env-banner__head";
+  const label = document.createElement("span");
+  label.textContent = bad.length
+    ? `环境检测：${items.length - bad.length}/${items.length} 就绪 · 缺 ${bad.length} 项`
+    : `环境检测：${items.length}/${items.length} 全部就绪`;
+  const again = document.createElement("button");
+  again.className = "btn btn--sm";
+  again.type = "button";
+  again.textContent = "重新检测";
+  again.addEventListener("click", loadEnv);
+  head.append(label, again);
+
+  els.envBanner.replaceChildren(head);
+  if (bad.length) {
+    const list = document.createElement("ul");
+    list.className = "env-banner__list";
+    for (const item of bad) {
+      const li = document.createElement("li");
+      li.innerHTML = `<strong>${escapeHtml(item.name)}</strong> · ${escapeHtml(item.detail)}`
+        + (item.hint ? `<span class="env-banner__hint">${escapeHtml(item.hint)}</span>` : "");
+      list.append(li);
+    }
+    els.envBanner.append(list);
+  }
+  els.envBanner.dataset.tone = bad.length ? "warn" : "ok";
+  els.envBanner.hidden = false;
 }
 
 async function loadBot() {
@@ -3082,6 +3128,7 @@ if (params.get("scroll")) {
 
 els.genTranslateOn.checked = localStorage.getItem("console-translate-on") === "1";
 loadChat();
+loadEnv();
 initTheme();
 syncArtSize();
 syncArtScroll();

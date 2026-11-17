@@ -39,6 +39,7 @@ import chat
 import cloud
 import bot
 import actions
+import envcheck
 import gpu
 import icons
 import imagegen
@@ -354,6 +355,8 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 self._json(bot.info())
             elif path == "/api/bot/models":
                 self._json(bot.models())
+            elif path == "/api/env":
+                self._json(envcheck.report())
             elif path == "/api/bot/logs":
                 query = parse_qs(urlparse(self.path).query)
                 self._json(bot.logs((query.get("lines") or ["40"])[0]))

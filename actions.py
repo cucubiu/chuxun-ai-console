@@ -22,6 +22,7 @@ import urllib.request
 import config
 import ports
 import procs
+import profile
 
 # 关键：不能给 DETACHED_PROCESS。批处理里的 for /f、findstr、管道都需要控制台，
 # 父进程没有控制台时 Windows 会给每个子命令新开一个可见窗口 —— 就是「关一个来一个」。
@@ -214,6 +215,14 @@ def _start_if_down(service: dict) -> dict:
         _STARTING.pop(key, None)
         return {"started": False, "message": "已经在运行"}
 
+    # 打包版只做「壳」：别人的机器上不该被我们拉起 ComfyUI / AstrBot 这类本地程序，
+    # 那些启动命令写的是我们自己的路径，在别人那儿必然是错的。
+    if profile.IS_PORTABLE:
+        return {
+            "started": False,
+            "message": "打包版不替你启动本机程序：请自己启动它，然后点刷新",
+        }
+
     now = time.time()
     last = _STARTING.get(key)
     if last and now - last.get("ts", 0) < STARTING_TTL:
@@ -253,6 +262,11 @@ def load_service(key: str) -> dict:
     service = config.SERVICE_BY_KEY.get(key)
     if not service:
         return {"ok": False, "message": f"未知服务 {key}"}
+
+    # 打包版只连接、不启动（ollama 的 load 只是把模型压进显存，不拉新进程，允许）
+    if profile.IS_PORTABLE and key != "ollama" and service.get("start"):
+        return {"ok": False,
+                "message": "打包版只负责发现和连接，不替你启动本机程序；请先自己启动它再刷新"}
 
     if key in ("ollama", "workbench", "astrbot"):
         _comfy_free_vram()
