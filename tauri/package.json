@@ -1,0 +1,13 @@
+{
+  "name": "chuxun-ai-console-shell",
+  "private": true,
+  "version": "0.4.0",
+  "description": "初寻AI控制 · Tauri 外壳（内嵌本地控制台后端）",
+  "scripts": {
+    "tauri": "tauri",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.0.0"
+  }
+}

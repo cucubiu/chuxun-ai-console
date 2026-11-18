@@ -78,6 +78,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=config.CONSOLE_PORT)
     parser.add_argument("--no-browser", action="store_true", help="不自动开浏览器")
     parser.add_argument("--verbose", action="store_true", help="打印每条请求日志")
+    # 兼容外部调用（比如 Tauri 外壳）：--quiet 等价于「不要 verbose」
+    parser.add_argument("--quiet", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--ready-timeout", type=float, default=20.0)
     parser.add_argument("--stop", action="store_true",
                         help="停止正在运行的控制台（开机静默启动时用它）")

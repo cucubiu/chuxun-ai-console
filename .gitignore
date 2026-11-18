@@ -9,3 +9,9 @@ dist/
 *.spec
 app-preview.png
 data/cloud.json
+
+# Tauri 外壳的构建产物（源码入库，二进制不入库）
+tauri/node_modules/
+tauri/src-tauri/target/
+tauri/src-tauri/resources/
+tauri/src-tauri/gen/
