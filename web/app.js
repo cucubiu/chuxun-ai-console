@@ -1580,7 +1580,7 @@ function renderSetup(state) {
     extraText: "装完先在命令行拉一个对话模型，例如：ollama pull qwen2.5:7b。不想用本地模型也行——见下面「云端模型」。",
   }));
 
-  // 云端模型：让用户知道「不是只能本地跑」
+  // 云端模型：直接在引导里配好，不用再去聊天面板找
   const cloudBox = document.createElement("div");
   cloudBox.className = "setup__row setup__row--cloud";
   const cloudHead = document.createElement("div");
@@ -1594,13 +1594,85 @@ function renderSetup(state) {
   cloudHead.append(cloudTitle, cloudBadge);
   const cloudText = document.createElement("p");
   cloudText.className = "setup__detail";
-  cloudText.textContent = "支持任何 OpenAI 兼容接口（DeepSeek / 通义 / OpenAI / 本地 llama.cpp 都行）："
-    + "在聊天面板右上角点「☁ 云端」→ 填 Base URL、API Key、模型名 → 测试连接。"
-    + "机器人面板也能一键切到云端，切过去后不占本机显存。";
+  cloudText.textContent = "支持任何 OpenAI 兼容接口（DeepSeek / 通义 / OpenAI / 本地 llama.cpp 都行）。"
+    + "配好后可用于：「聊天」和「QQ 机器人」这两张卡（生图、变声不走云端）。";
   const cloudNames = document.createElement("p");
   cloudNames.className = "setup__hint";
-  cloudNames.textContent = cloud.names.length ? `当前：${cloud.names.join("、")}` : "当前还没配云端 provider";
+  cloudNames.textContent = cloud.names.length
+    ? `已配置：${cloud.names.join("、")}（也可以在聊天面板的「☁ 云端」里管理）`
+    : "当前还没配——填下面四项点「保存」即可，随时能在聊天面板改。";
   cloudBox.append(cloudHead, cloudText, cloudNames);
+
+  const cloudForm = document.createElement("div");
+  cloudForm.className = "setup__cloud-form";
+  const cloudFields = [
+    ["cloud_base_url", "Base URL（例如 https://api.deepseek.com/v1）"],
+    ["cloud_api_key", "API Key"],
+    ["cloud_model", "模型名（例如 deepseek-chat）"],
+    ["cloud_name", "名称（可选，随便起）"],
+  ];
+  for (const [field, placeholder] of cloudFields) {
+    const input = document.createElement("input");
+    input.className = "setup__input";
+    input.dataset.field = field;
+    input.placeholder = placeholder;
+    if (field === "cloud_api_key") input.type = "password";
+    cloudForm.append(input);
+  }
+  const cloudActions = document.createElement("div");
+  cloudActions.className = "setup__field";
+  const testBtn = document.createElement("button");
+  testBtn.className = "btn btn--sm";
+  testBtn.type = "button";
+  testBtn.textContent = "测试连接";
+  const saveBtn = document.createElement("button");
+  saveBtn.className = "btn btn--primary btn--sm";
+  saveBtn.type = "button";
+  saveBtn.textContent = "保存云端配置";
+  cloudActions.append(testBtn, saveBtn);
+  cloudForm.append(cloudActions);
+  cloudBox.append(cloudForm);
+
+  const collectCloud = () => {
+    const payload = {};
+    for (const input of cloudForm.querySelectorAll(".setup__input")) {
+      payload[input.dataset.field.replace("cloud_", "")] = input.value.trim();
+    }
+    return payload;
+  };
+
+  testBtn.addEventListener("click", async () => {
+    testBtn.disabled = true;
+    testBtn.textContent = "测试中…";
+    try {
+      const result = await postJson("/api/cloud/test", collectCloud());
+      showNotice(result.message + (result.models?.length ? ` · 可用模型 ${result.models.slice(0, 3).join(", ")}` : ""),
+        result.ok ? "ok" : "error");
+    } catch (error) {
+      showNotice(`测试失败：${error.message}`, "error");
+    } finally {
+      testBtn.disabled = false;
+      testBtn.textContent = "测试连接";
+    }
+  });
+
+  saveBtn.addEventListener("click", async () => {
+    saveBtn.disabled = true;
+    saveBtn.textContent = "保存中…";
+    try {
+      const result = await postJson("/api/cloud/providers", collectCloud());
+      showNotice(result.message || (result.ok ? "已保存云端配置" : "保存失败"), result.ok ? "ok" : "error");
+      if (result.ok) {
+        const fresh = await fetch("/api/setup", { cache: "no-store" }).then((r) => r.json());
+        renderSetup(fresh);
+      }
+    } catch (error) {
+      showNotice(`保存失败：${error.message}`, "error");
+    } finally {
+      saveBtn.disabled = false;
+      saveBtn.textContent = "保存云端配置";
+    }
+  });
   body.append(cloudBox);
 
   body.append(setupBlock({
@@ -1645,7 +1717,7 @@ function renderSetup(state) {
   foot.className = "setup__foot";
   const footText = document.createElement("span");
   footText.className = "setup__hint";
-  footText.textContent = `配置文件：${state.settings_path}　${state.restart_hint || ""}`;
+  footText.textContent = "配置保存在你的用户目录（第一次保存后自动生成）；想知道具体在哪，点右边直接打开。";
   const openBtn = document.createElement("button");
   openBtn.className = "btn btn--sm";
   openBtn.type = "button";

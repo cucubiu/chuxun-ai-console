@@ -2950,3 +2950,6 @@ body[data-art="on"] .art-hint { opacity: 1; }
   font-family: inherit; font-size: 12.5px;
 }
 .folder__item:hover { background: rgba(56, 189, 248, 0.14); border-color: rgba(56, 189, 248, 0.3); }
+
+.setup__cloud-form { display: grid; gap: 6px; margin-top: 8px; }
+.setup__cloud-form .setup__field { justify-content: flex-end; }

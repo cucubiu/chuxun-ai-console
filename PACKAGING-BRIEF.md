@@ -16,7 +16,7 @@
 | 前端 | `web/index.html` + `web/app.js`(93KB) + `web/styles.css`(65KB)，**无 npm 构建** |
 | 启动 | `start-console.bat`（带端口占用提示） |
 | 开机自启 | `autostart.vbs`（静默 + 单实例探测） |
-| 文档 | `README.md`（22KB，含架构/API/截图） |
+| 文档 | `docs/DEVELOPMENT.md`（架构/API/实现细节）；根目录 `README.md` 是给使用者看的 |
 | 截图 | `docs/screenshots/` 59 张 |
 | **绿色包** | `D:\AI\console-dist\本地AI控制台\`（2026-11-17 完成，20.9MB / 30 个文件） |
 | **打包脚本** | `build-package.ps1` + `packaging/`（自下 wheel，绕开本机 pip 的权限问题） |
