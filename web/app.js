@@ -54,6 +54,12 @@ const els = {
   setupSave: document.getElementById("setup-save"),
   setupRedetect: document.getElementById("setup-redetect"),
   setupOpen: document.getElementById("setup-open"),
+  folderDialog: document.getElementById("folder-dialog"),
+  folderRoots: document.getElementById("folder-roots"),
+  folderPath: document.getElementById("folder-path"),
+  folderList: document.getElementById("folder-list"),
+  folderUp: document.getElementById("folder-up"),
+  folderChoose: document.getElementById("folder-choose"),
 
   genPanel: document.getElementById("gen-panel"),
   genPrompt: document.getElementById("gen-prompt"),
@@ -1472,7 +1478,7 @@ function setupBadge(status) {
   return { text: "未检测到", tone: "down" };
 }
 
-function setupBlock({ name, detected, field, placeholder, link, extraText }) {
+function setupBlock({ name, detected, field, placeholder, link, extraText, suggestions }) {
   const wrap = document.createElement("div");
   wrap.className = "setup__row";
 
@@ -1517,11 +1523,33 @@ function setupBlock({ name, detected, field, placeholder, link, extraText }) {
     wrap.append(anchor, note);
   }
   if (field) {
+    const row = document.createElement("div");
+    row.className = "setup__field";
     const input = document.createElement("input");
     input.className = "setup__input";
     input.dataset.field = field;
     input.placeholder = placeholder;
-    wrap.append(input);
+    const browse = document.createElement("button");
+    browse.className = "btn btn--sm";
+    browse.type = "button";
+    browse.textContent = "浏览…";
+    browse.addEventListener("click", () => {
+      openFolderPicker((path) => { input.value = path; }, placeholder);
+    });
+    row.append(input, browse);
+    wrap.append(row);
+
+    for (const path of suggestions || []) {
+      const chip = document.createElement("button");
+      chip.className = "setup__suggest";
+      chip.type = "button";
+      chip.textContent = `自动找到：${path}`;
+      chip.addEventListener("click", () => {
+        input.value = path;
+        chip.classList.add("is-active");
+      });
+      wrap.append(chip);
+    }
   }
   if (extraText) {
     const extra = document.createElement("p");
@@ -1537,6 +1565,8 @@ function renderSetup(state) {
   for (const link of state.links || []) links[link.key] = link;
   const detected = state.detected || {};
   const values = state.values || {};
+  const suggestions = state.suggestions || {};
+  const cloud = state.cloud || { count: 0, names: [] };
 
   els.setupNote.textContent = state.settings_error
     ? `配置文件有问题：${state.settings_error}`
@@ -1544,11 +1574,35 @@ function renderSetup(state) {
 
   const body = document.createDocumentFragment();
   body.append(setupBlock({
-    name: "Ollama（必需，跑模型）",
+    name: "Ollama（跑本地模型）",
     detected: detected.ollama,
     link: links.ollama,
-    extraText: "装完先在命令行拉一个对话模型，例如：ollama pull qwen2.5:7b",
+    extraText: "装完先在命令行拉一个对话模型，例如：ollama pull qwen2.5:7b。不想用本地模型也行——见下面「云端模型」。",
   }));
+
+  // 云端模型：让用户知道「不是只能本地跑」
+  const cloudBox = document.createElement("div");
+  cloudBox.className = "setup__row setup__row--cloud";
+  const cloudHead = document.createElement("div");
+  cloudHead.className = "setup__head";
+  const cloudTitle = document.createElement("strong");
+  cloudTitle.textContent = "云端模型（可选，不装 Ollama 也能用）";
+  const cloudBadge = document.createElement("span");
+  cloudBadge.className = "setup__badge";
+  cloudBadge.dataset.tone = cloud.count ? "ok" : "";
+  cloudBadge.textContent = cloud.count ? `已配 ${cloud.count} 个` : "未配置";
+  cloudHead.append(cloudTitle, cloudBadge);
+  const cloudText = document.createElement("p");
+  cloudText.className = "setup__detail";
+  cloudText.textContent = "支持任何 OpenAI 兼容接口（DeepSeek / 通义 / OpenAI / 本地 llama.cpp 都行）："
+    + "在聊天面板右上角点「☁ 云端」→ 填 Base URL、API Key、模型名 → 测试连接。"
+    + "机器人面板也能一键切到云端，切过去后不占本机显存。";
+  const cloudNames = document.createElement("p");
+  cloudNames.className = "setup__hint";
+  cloudNames.textContent = cloud.names.length ? `当前：${cloud.names.join("、")}` : "当前还没配云端 provider";
+  cloudBox.append(cloudHead, cloudText, cloudNames);
+  body.append(cloudBox);
+
   body.append(setupBlock({
     name: "ComfyUI（可选，生图）",
     detected: detected.comfyui,
@@ -1556,6 +1610,7 @@ function renderSetup(state) {
     placeholder: "ComfyUI 的 output 目录，例如 D:\\ComfyUI\\output",
     link: links.comfyui,
     extraText: "工作流用的是通用 SDXL 节点图；想用自己搭的，就在面板里切「原生界面」到 ComfyUI 里玩。",
+    suggestions: suggestions.comfyui_output,
   }));
   body.append(setupBlock({
     name: "AstrBot（可选，QQ 机器人）",
@@ -1563,6 +1618,7 @@ function renderSetup(state) {
     field: "astrbot_root",
     placeholder: "AstrBot 安装目录，到包含 main.py 的那一层",
     link: links.astrbot,
+    suggestions: suggestions.astrbot_root,
   }));
 
   const advanced = document.createElement("details");
@@ -1585,9 +1641,21 @@ function renderSetup(state) {
   }
   body.append(advanced);
 
-  const foot = document.createElement("p");
-  foot.className = "setup__hint";
-  foot.textContent = `配置文件：${state.settings_path}　${state.restart_hint || ""}`;
+  const foot = document.createElement("div");
+  foot.className = "setup__foot";
+  const footText = document.createElement("span");
+  footText.className = "setup__hint";
+  footText.textContent = `配置文件：${state.settings_path}　${state.restart_hint || ""}`;
+  const openBtn = document.createElement("button");
+  openBtn.className = "btn btn--sm";
+  openBtn.type = "button";
+  openBtn.textContent = "打开配置目录";
+  openBtn.addEventListener("click", () => {
+    fetch("/api/open-folder?target=settings").then((r) => r.json()).then((result) => {
+      if (!result.ok) showNotice(result.message || "打不开目录", "error");
+    }).catch((error) => showNotice(`打不开目录：${error.message}`, "error"));
+  });
+  foot.append(footText, openBtn);
   body.append(foot);
 
   els.setupBody.replaceChildren(body);
@@ -1650,6 +1718,73 @@ async function loadSetup() {
     }
   } catch {
     /* 读不到就算了，不影响主界面 */
+  }
+}
+
+// ------------------------------------------------------------ 文件夹选择器（网页版，浏览器/桌面通用）
+let folderPickCallback = null;
+let folderCurrentPath = "";
+
+async function openFolderPicker(onPick, title) {
+  folderPickCallback = onPick || null;
+  const heading = els.folderDialog?.querySelector("#folder-title");
+  if (heading) heading.textContent = title || "选择文件夹";
+  let roots = { roots: [], suggestions: [] };
+  try {
+    roots = await fetch("/api/fs/roots", { cache: "no-store" }).then((r) => r.json());
+  } catch (error) {
+    showNotice(`读不到磁盘列表：${error.message}`, "error");
+    return;
+  }
+  els.folderRoots.replaceChildren();
+  const chips = [...(roots.suggestions || []), ...(roots.roots || [])];
+  for (const item of chips) {
+    const chip = document.createElement("button");
+    chip.className = "folder__chip";
+    chip.type = "button";
+    chip.textContent = item.name;
+    chip.title = item.path;
+    chip.addEventListener("click", () => loadFolder(item.path));
+    els.folderRoots.append(chip);
+  }
+  const start = (roots.suggestions || [])[0]?.path || (roots.roots || [])[0]?.path || "";
+  if (start) await loadFolder(start);
+  if (els.folderDialog && !els.folderDialog.open) els.folderDialog.showModal();
+}
+
+async function loadFolder(path) {
+  let data;
+  try {
+    data = await fetch(`/api/fs/list?path=${encodeURIComponent(path)}`, { cache: "no-store" })
+      .then((r) => r.json());
+  } catch (error) {
+    showNotice(`打不开这个目录：${error.message}`, "error");
+    return;
+  }
+  if (!data.ok) {
+    showNotice(data.message || "打不开这个目录", "error");
+    return;
+  }
+  folderCurrentPath = data.path;
+  els.folderPath.textContent = data.path;
+  els.folderUp.disabled = !data.parent;
+  els.folderUp.dataset.parent = data.parent || "";
+  els.folderList.replaceChildren();
+  if (!data.entries.length) {
+    const empty = document.createElement("p");
+    empty.className = "setup__hint";
+    empty.textContent = "这个目录下没有子文件夹";
+    els.folderList.append(empty);
+    return;
+  }
+  for (const entry of data.entries) {
+    const row = document.createElement("button");
+    row.className = "folder__item";
+    row.type = "button";
+    row.textContent = entry.name;
+    row.title = entry.path;
+    row.addEventListener("click", () => loadFolder(entry.path));
+    els.folderList.append(row);
   }
 }
 
@@ -1744,8 +1879,13 @@ async function loadBot() {
   const portable = infoRes.profile === "portable";
   els.botModes.hidden = portable;
   els.botModelRow.hidden = !portable;
-  const cloudRow = document.getElementById("bot-cloud-row");
-  if (cloudRow) cloudRow.hidden = portable;
+  // 云端是通用能力（打包档也保留）：只把「切回 9B/4B」这句自用文案换掉
+  const cloudHint = document.getElementById("bot-cloud-hint");
+  if (cloudHint) {
+    cloudHint.textContent = portable
+      ? "切到云端后 AstrBot 不再占本机显存（先在聊天面板的「☁ 云端」里加一个 provider）"
+      : "切到云端后 AstrBot 不再占本机显存；切回 9B/4B 会恢复本地源";
+  }
 
   if (portable) {
     await refreshBotModelOptions(infoRes.ok ? infoRes.bot.model : "");
@@ -2484,6 +2624,17 @@ els.botModelApply.addEventListener("click", switchBotModel);
 els.setupOpen?.addEventListener("click", openSetup);
 els.setupRedetect?.addEventListener("click", openSetup);
 els.setupSave?.addEventListener("click", saveSetup);
+els.folderChoose?.addEventListener("click", () => {
+  const callback = folderPickCallback;
+  const path = folderCurrentPath;
+  folderPickCallback = null;
+  if (els.folderDialog?.open) els.folderDialog.close();
+  if (callback && path) callback(path);
+});
+els.folderUp?.addEventListener("click", () => {
+  const parent = els.folderUp.dataset.parent;
+  if (parent) loadFolder(parent);
+});
 els.botCloudGo.addEventListener("click", () => {
   const providerId = els.botCloudSelect.value;
   if (!providerId) {

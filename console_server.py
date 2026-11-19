@@ -385,6 +385,16 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             elif path == "/api/open-link":
                 query = parse_qs(urlparse(self.path).query)
                 self._json(open_external(unquote((query.get("url") or [""])[0])))
+            elif path == "/api/setup/scan":
+                self._json(setup_wizard.scan())
+            elif path == "/api/fs/roots":
+                self._json(setup_wizard.fs_roots())
+            elif path == "/api/fs/list":
+                query = parse_qs(urlparse(self.path).query)
+                self._json(setup_wizard.fs_list(unquote((query.get("path") or [""])[0])))
+            elif path == "/api/open-folder":
+                query = parse_qs(urlparse(self.path).query)
+                self._json(setup_wizard.open_folder((query.get("target") or ["settings"])[0]))
             elif path == "/api/bot/logs":
                 query = parse_qs(urlparse(self.path).query)
                 self._json(bot.logs((query.get("lines") or ["40"])[0]))

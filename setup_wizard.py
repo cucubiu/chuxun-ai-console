@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import config
 import envcheck
@@ -48,6 +49,123 @@ LINKS = [
 ]
 
 FIELDS = ("astrbot_root", "comfyui_output", "astrbot_port", "ollama_port", "comfyui_port")
+
+# 常见安装位置：只查固定几层，不做全盘递归（秒级返回）
+COMFY_HINTS = (
+    r"ComfyUI\output",
+    r"ComfyUI_windows_portable\ComfyUI\output",
+    r"ComfyUI\ComfyUI\output",
+    r"AI\ComfyUI\output",
+)
+ASTRBOT_HINTS = (
+    r"AstrBot",
+    r"AstrBot-main",
+    r"AstrBot-master",
+    r"AI\AstrBot",
+    r"AI\workspace\AstrBot-main",
+    r"AI\workspace\AstrBot-master",
+)
+# 还会在下面这些父目录里列一遍「AstrBot*」再判断有没有 main.py
+ASTRBOT_PARENTS = ("", "AI", "AI\\workspace", "workspace", "tools", "Desktop", "Downloads")
+
+
+def _roots() -> list[str]:
+    import string
+
+    roots = [f"{drive}:\\" for drive in string.ascii_uppercase if os.path.isdir(f"{drive}:\\")]
+    roots.append(os.path.expanduser("~"))
+    return roots
+
+
+def scan() -> dict:
+    """在常见位置找 ComfyUI output 和 AstrBot 目录，找到就建议给用户。"""
+    try:
+        roots = _roots()
+    except OSError:
+        roots = []
+
+    comfy: list[str] = []
+    astrbot: list[str] = []
+    for root in roots:
+        for hint in COMFY_HINTS:
+            path = os.path.join(root, hint)
+            if os.path.isdir(path) and path not in comfy:
+                comfy.append(path)
+        for hint in ASTRBOT_HINTS:
+            path = os.path.join(root, hint)
+            if os.path.isfile(os.path.join(path, "main.py")) and path not in astrbot:
+                astrbot.append(path)
+        # 名字不固定的（AstrBot-main / AstrBot-dev / AstrBot-master…）列目录再看 main.py
+        for parent in ASTRBOT_PARENTS:
+            base = os.path.join(root, parent) if parent else root
+            try:
+                entries = os.listdir(base)
+            except OSError:
+                continue
+            for name in entries:
+                if not name.lower().startswith("astrbot"):
+                    continue
+                path = os.path.join(base, name)
+                if os.path.isfile(os.path.join(path, "main.py")) and path not in astrbot:
+                    astrbot.append(path)
+    return {"ok": True, "comfyui_output": comfy[:5], "astrbot_root": astrbot[:5]}
+
+
+# ---------------------------------------------------------------- 文件夹浏览（网页版选择器）
+# 不调系统弹窗：浏览器版和 Tauri 版走同一条路，也避免无控制台进程里弹窗异常。
+def fs_roots() -> dict:
+    """给选择器用的起点：磁盘 + 常用目录 + 自动探测到的位置。"""
+    import string
+
+    roots: list[dict] = []
+    for drive in string.ascii_uppercase:
+        path = f"{drive}:\\"
+        if os.path.isdir(path):
+            roots.append({"name": f"{drive}: 盘", "path": path})
+    home = os.path.expanduser("~")
+    for label, sub in (("桌面", "Desktop"), ("下载", "Downloads"), ("文档", "Documents"), ("用户目录", "")):
+        path = os.path.join(home, sub) if sub else home
+        if os.path.isdir(path):
+            roots.append({"name": label, "path": path})
+
+    found = scan()
+    suggestions = []
+    for path in found.get("comfyui_output") or []:
+        suggestions.append({"name": "可能是 ComfyUI 输出", "path": path})
+    for path in found.get("astrbot_root") or []:
+        suggestions.append({"name": "可能是 AstrBot", "path": path})
+    return {"ok": True, "roots": roots, "suggestions": suggestions}
+
+
+def fs_list(path: str) -> dict:
+    """列出某个目录下的子目录（只看目录，不读文件内容）。"""
+    target = os.path.abspath(os.path.expandvars((path or "").strip() or os.path.expanduser("~")))
+    if not os.path.isdir(target):
+        return {"ok": False, "message": f"目录不存在：{target}"}
+    entries = []
+    try:
+        with os.scandir(target) as iterator:
+            for item in iterator:
+                if len(entries) >= 300:
+                    break
+                try:
+                    if not item.is_dir():
+                        continue
+                except OSError:
+                    continue
+                if item.name.startswith(".") or item.name.lower() in ("system volume information", "$recycle.bin"):
+                    continue
+                entries.append({"name": item.name, "path": item.path})
+    except OSError as exc:
+        return {"ok": False, "message": f"读不了这个目录：{exc}"}
+    entries.sort(key=lambda row: row["name"].lower())
+    parent = os.path.dirname(target.rstrip("\\")) or target
+    return {
+        "ok": True,
+        "path": target,
+        "parent": parent if parent.rstrip("\\") != target.rstrip("\\") else "",
+        "entries": entries,
+    }
 
 
 def _settings_writable() -> bool:
@@ -88,6 +206,19 @@ def state() -> dict:
     error = getattr(profile, "settings_error", lambda: None)()
     need_setup = profile.IS_PORTABLE and (not exists or bool(error))
 
+    cloud_info = {"count": 0, "names": []}
+    try:
+        import cloud
+
+        payload = cloud.list_providers()
+        providers = payload.get("providers") or []
+        cloud_info = {
+            "count": len(providers),
+            "names": [f"{item.get('name')} · {item.get('model')}" for item in providers],
+        }
+    except Exception:  # noqa: BLE001 - 云端读不到不影响引导页
+        pass
+
     return {
         "ok": True,
         "profile": profile.NAME,
@@ -96,11 +227,25 @@ def state() -> dict:
         "settings_exists": exists,
         "settings_error": error,
         "writable": _settings_writable(),
+        "app_data_dir": str(profile.app_data_dir()),
         "values": values,
         "detected": _detected(),
+        "suggestions": scan(),
+        "cloud": cloud_info,
         "links": LINKS,
-        "restart_hint": "改了端口或目录后，关掉窗口重新双击图标才会完全生效",
+        "restart_hint": "改了端口后要关掉窗口重新打开才完全生效；路径类是立即生效的",
     }
+
+
+def open_folder(target: str = "settings") -> dict:
+    """在资源管理器里打开配置文件所在目录（用户不用自己拼路径）。"""
+    directory = profile.settings_path().parent if target == "settings" else profile.app_data_dir()
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        os.startfile(str(directory))  # noqa: S606 - 仅打开本地目录
+        return {"ok": True, "path": str(directory)}
+    except OSError as exc:
+        return {"ok": False, "message": f"打不开目录：{exc}"}
 
 
 def _clean_path(value) -> str:

@@ -2909,3 +2909,44 @@ body[data-art="on"] .art-hint { opacity: 1; }
 .setup__advanced { margin-top: 4px; font-size: 12px; }
 .setup__advanced summary { cursor: pointer; opacity: 0.8; }
 .setup__port { display: grid; gap: 4px; margin-top: 8px; font-size: 12px; opacity: 0.9; }
+
+/* ---------------------------------------------------------------- 引导：输入行/建议/云端 */
+.setup__field { display: flex; gap: 8px; align-items: center; }
+.setup__field .setup__input { flex: 1; }
+.setup__suggest {
+  align-self: flex-start;
+  margin-top: 6px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  border-radius: 999px;
+  border: 1px dashed rgba(56, 189, 248, 0.5);
+  background: rgba(56, 189, 248, 0.08);
+  color: #38bdf8;
+  cursor: pointer;
+  font-family: inherit;
+}
+.setup__suggest:hover, .setup__suggest.is-active { background: rgba(56, 189, 248, 0.2); }
+.setup__row--cloud { border-color: rgba(167, 139, 250, 0.45); background: rgba(167, 139, 250, 0.08); }
+.setup__foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 6px; }
+.setup__foot .setup__hint { flex: 1; }
+
+/* ---------------------------------------------------------------- 文件夹选择器 */
+.dialog--picker { width: min(640px, 94vw); }
+.folder__roots { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
+.folder__chip {
+  padding: 4px 10px; font-size: 11.5px; border-radius: 999px; cursor: pointer;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(148, 163, 184, 0.1); color: inherit; font-family: inherit;
+}
+.folder__chip:hover { background: rgba(56, 189, 248, 0.18); }
+.folder__path {
+  font-size: 11.5px; opacity: 0.75; padding: 6px 8px; margin-bottom: 8px;
+  border-radius: 8px; background: rgba(15, 23, 42, 0.25); word-break: break-all;
+}
+.folder__list { max-height: 46vh; overflow: auto; display: grid; gap: 2px; }
+.folder__item {
+  text-align: left; padding: 7px 10px; border-radius: 8px; cursor: pointer;
+  border: 1px solid transparent; background: transparent; color: inherit;
+  font-family: inherit; font-size: 12.5px;
+}
+.folder__item:hover { background: rgba(56, 189, 248, 0.14); border-color: rgba(56, 189, 248, 0.3); }

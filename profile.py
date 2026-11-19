@@ -34,12 +34,37 @@ def marker_path() -> Path:
     return base_dir() / "profile.txt"
 
 
+def app_data_dir() -> Path:
+    """每用户数据目录（%APPDATA%\\初寻AI控制）。
+
+    配置放这里而不是安装目录：升级/重装不丢，也不依赖安装目录是否可写。
+    真正便携的用法仍然保留——把 settings.json 放在程序旁边就会优先用它。
+    """
+    root = os.environ.get("APPDATA") or os.environ.get("LOCALAPPDATA") or str(base_dir())
+    return Path(root) / "初寻AI控制"
+
+
+def state_dir() -> Path:
+    """云端 provider 等运行时数据（cloud.json）的落地目录。"""
+    override = (os.environ.get("CONSOLE_STATE_DIR") or "").strip()
+    if override:
+        return Path(override).expanduser()
+    return app_data_dir()
+
+
 def settings_path() -> Path:
-    """settings.json 的位置；CONSOLE_SETTINGS 可以指到别处（测试/特殊部署用）。"""
+    """settings.json 的位置，优先级：
+    1. 环境变量 CONSOLE_SETTINGS（测试/特殊部署）
+    2. 程序旁边的 settings.json（便携用法）
+    3. %APPDATA%\\初寻AI控制\\settings.json（默认）
+    """
     override = (os.environ.get("CONSOLE_SETTINGS") or "").strip()
     if override:
         return Path(override).expanduser()
-    return base_dir() / "settings.json"
+    local = base_dir() / "settings.json"
+    if local.is_file():
+        return local
+    return app_data_dir() / "settings.json"
 
 
 def _resolve() -> str:

@@ -20,7 +20,26 @@ import uuid
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(ROOT, "data")
+# 云端 provider 配到用户目录（%APPDATA%），别落在安装包里：
+# 升级/重装不丢，也不会写进 _internal（打包后那是临时解包目录）。
+try:
+    import profile as _profile
+
+    DATA_DIR = str(_profile.state_dir())
+except Exception:  # noqa: BLE001 - 拿不到就用老位置，别让功能整个挂掉
+    pass
 CONFIG = os.path.join(DATA_DIR, "cloud.json")
+
+# 老版本把云配置写在安装目录的 data/ 下：搬到新位置时顺手迁一次，别让用户丢配置
+_LEGACY_CONFIG = os.path.join(ROOT, "data", "cloud.json")
+try:
+    if os.path.isfile(_LEGACY_CONFIG) and not os.path.isfile(CONFIG):
+        os.makedirs(DATA_DIR, exist_ok=True)
+        import shutil as _shutil
+
+        _shutil.copy2(_LEGACY_CONFIG, CONFIG)
+except OSError:
+    pass
 LOCK = threading.Lock()
 JOBS: dict[str, dict] = {}
 JOB_LIMIT = 30
