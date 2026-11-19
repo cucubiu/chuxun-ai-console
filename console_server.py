@@ -147,6 +147,26 @@ DETAIL_COLLECTORS = {
     "comfyui": _detail_comfyui,
 }
 
+# 「打开外部链接」只认这些域：前端点链接时由后端用默认浏览器打开，
+# 因为在 Tauri 的 WebView 里 target=_blank 是空操作（点了没反应）。
+LINK_HOSTS = {
+    "ollama.com", "www.ollama.com",
+    "comfy.org", "www.comfy.org",
+    "github.com", "www.github.com",
+    "astrbot.app", "www.astrbot.app",
+}
+
+
+def open_external(raw: str) -> dict:
+    parsed = urlparse(raw or "")
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme not in ("http", "https"):
+        return {"ok": False, "message": "只允许 http/https 链接"}
+    if host not in LINK_HOSTS:
+        return {"ok": False, "message": f"不认识的域名：{host or '空'}"}
+    threading.Thread(target=webbrowser.open, args=(raw,), daemon=True).start()
+    return {"ok": True, "url": raw}
+
 
 def _decorate_processes(rows: list[dict]) -> list[dict]:
     """给进程补两个前端要用的字段：图标地址、是不是 AI 服务。"""
@@ -362,6 +382,9 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 self._json(envcheck.report())
             elif path == "/api/setup":
                 self._json(setup_wizard.state())
+            elif path == "/api/open-link":
+                query = parse_qs(urlparse(self.path).query)
+                self._json(open_external(unquote((query.get("url") or [""])[0])))
             elif path == "/api/bot/logs":
                 query = parse_qs(urlparse(self.path).query)
                 self._json(bot.logs((query.get("lines") or ["40"])[0]))

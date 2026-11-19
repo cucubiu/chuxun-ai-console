@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import os
 import sys
 import threading
 import time
@@ -71,6 +72,38 @@ def _port_in_use(host: str, port: int) -> bool:
         sock.close()
 
 
+def _pid_alive(pid: int) -> bool:
+    """进程还在不在（Windows 用 OpenProcess + GetExitCodeProcess）。"""
+    if pid <= 0:
+        return True
+    try:
+        import ctypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        STILL_ACTIVE = 259
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+        if not handle:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return False
+            return code.value == STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    except Exception:  # noqa: BLE001 - 探测失败就当它活着，宁可多活不误杀
+        return True
+
+
+def _watch_parent(parent_pid: int, stop_flag: threading.Event) -> None:
+    """外壳（Tauri）死掉就跟着退：不留占端口的僵尸进程。"""
+    while not stop_flag.wait(2.0):
+        if not _pid_alive(parent_pid):
+            print("父进程已退出，控制台跟着退出（不留僵尸进程）")
+            sys.stdout.flush()
+            os._exit(0)
+
+
 # ---------------------------------------------------------------- 主流程
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=f"{config.CONSOLE_NAME} 绿色包")
@@ -83,6 +116,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ready-timeout", type=float, default=20.0)
     parser.add_argument("--stop", action="store_true",
                         help="停止正在运行的控制台（开机静默启动时用它）")
+    # Tauri 外壳会传自己的 pid：外壳一死，后端跟着退，避免留下占端口的僵尸
+    parser.add_argument("--parent-pid", type=int, default=0,
+                        help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
 
     try:
@@ -165,6 +201,15 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  {config.CONSOLE_NAME} v{config.CONSOLE_VERSION} 已就绪 → {url}")
     print("  ⚠ 关闭这个窗口 = 停止控制台（Ollama / ComfyUI 等服务不受影响）")
     print()
+
+    if args.parent_pid:
+        # 被外壳拉起时：外壳没了就跟着退（哪怕外壳是被强杀的）
+        threading.Thread(
+            target=_watch_parent,
+            args=(args.parent_pid, threading.Event()),
+            daemon=True,
+        ).start()
+
     try:
         while worker.is_alive():
             worker.join(0.5)

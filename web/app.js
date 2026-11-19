@@ -1495,12 +1495,22 @@ function setupBlock({ name, detected, field, placeholder, link, extraText }) {
     wrap.append(detail);
   }
   if (link) {
+    // WebView 里 target=_blank 无效，统一交给本地后端用默认浏览器打开
     const anchor = document.createElement("a");
     anchor.className = "setup__link";
     anchor.href = link.url;
-    anchor.target = "_blank";
-    anchor.rel = "noopener";
     anchor.textContent = `${link.name} · 下载/说明 ↗`;
+    anchor.addEventListener("click", async (event) => {
+      event.preventDefault();
+      try {
+        const result = await fetch(`/api/open-link?url=${encodeURIComponent(link.url)}`)
+          .then((response) => response.json());
+        showNotice(result.ok ? `已用默认浏览器打开 ${link.name}` : (result.message || "打不开这个链接"),
+          result.ok ? "ok" : "error");
+      } catch (error) {
+        showNotice(`打开失败：${error.message}`, "error");
+      }
+    });
     const note = document.createElement("span");
     note.className = "setup__hint";
     note.textContent = link.note || "";

@@ -35,37 +35,17 @@ SIZE = 1024  # 先大画再缩，边缘才干净
 
 
 def build() -> Image.Image:
+    # 透明底：不画深色圆角方块（用户明确要求去掉黑底），只留五个服务点 + 中心环。
+    # 为了在浅色/深色背景上都看得清，点带柔和外发光，中心环加一圈淡描边。
     img = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
-
-    # 背景：圆角方块 + 上下渐变
-    mask = Image.new("L", (SIZE, SIZE), 0)
-    ImageDraw.Draw(mask).rounded_rectangle(
-        (0, 0, SIZE - 1, SIZE - 1), radius=int(SIZE * 0.22), fill=255
-    )
-    grad = Image.new("RGBA", (SIZE, SIZE))
-    gd = ImageDraw.Draw(grad)
-    for y in range(SIZE):
-        t = y / (SIZE - 1)
-        gd.line(
-            [(0, y), (SIZE, y)],
-            fill=tuple(
-                int(BG_TOP[i] + (BG_BOTTOM[i] - BG_TOP[i]) * t) for i in range(3)
-            ) + (255,),
-        )
-    img.paste(grad, (0, 0), mask)
-
     draw = ImageDraw.Draw(img)
-    draw.rounded_rectangle(
-        (3, 3, SIZE - 4, SIZE - 4), radius=int(SIZE * 0.22),
-        outline=BORDER + (255,), width=max(2, SIZE // 200),
-    )
+    cx = cy = SIZE / 2
 
     # 外圈淡环，暗示面板上的圆环
     ring_r = int(SIZE * 0.335)
-    cx = cy = SIZE / 2
     draw.ellipse(
         (cx - ring_r, cy - ring_r, cx + ring_r, cy + ring_r),
-        outline=(45, 212, 191, 46), width=max(2, SIZE // 160),
+        outline=CORE + (70,), width=max(2, SIZE // 160),
     )
 
     # 五个服务点（正上方开始顺时针）
@@ -78,22 +58,22 @@ def build() -> Image.Image:
         glow = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
         ImageDraw.Draw(glow).ellipse(
             (x - dot * 1.9, y - dot * 1.9, x + dot * 1.9, y + dot * 1.9),
-            fill=color + (120,),
+            fill=color + (110,),
         )
         img.alpha_composite(glow.filter(ImageFilter.GaussianBlur(SIZE // 90)))
         draw.ellipse((x - dot, y - dot, x + dot, y + dot), fill=color + (255,))
 
-    # 中心品牌青环（实心点缩小后会糊成乒乓球，圆环才是面板的视觉语言）
-    core_r = int(SIZE * 0.135)
+    # 中心品牌青环（环，不是实心点：放大缩小都认得出来）
+    core_r = int(SIZE * 0.155)
     glow = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
     ImageDraw.Draw(glow).ellipse(
-        (cx - core_r * 1.9, cy - core_r * 1.9, cx + core_r * 1.9, cy + core_r * 1.9),
-        fill=CORE + (120,),
+        (cx - core_r * 1.7, cy - core_r * 1.7, cx + core_r * 1.7, cy + core_r * 1.7),
+        fill=CORE + (110,),
     )
     img.alpha_composite(glow.filter(ImageFilter.GaussianBlur(SIZE // 45)))
     draw.ellipse(
         (cx - core_r, cy - core_r, cx + core_r, cy + core_r),
-        outline=CORE + (255,), width=max(3, int(SIZE * 0.026)),
+        outline=CORE + (255,), width=max(4, int(SIZE * 0.030)),
     )
     return img
 

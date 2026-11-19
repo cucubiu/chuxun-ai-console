@@ -119,7 +119,8 @@ fn spawn_backend(app: &tauri::AppHandle) -> Option<Child> {
     let mut command = Command::new(&exe);
     // 注意：--quiet 是 console_server.py 的参数，launcher 不认；只传 --no-browser，
     // launcher 默认就不打印每条请求（除非给 --verbose）。
-    command.args(["--no-browser"]);
+    // --parent-pid 让后端盯着外壳：外壳被强杀时后端自己退，不留占端口的僵尸。
+    command.args(["--no-browser", "--parent-pid", &std::process::id().to_string()]);
     command.env(DEPTH_ENV, "1");
     #[cfg(windows)]
     {
