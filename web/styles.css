@@ -3055,3 +3055,67 @@ body[data-art="on"] .art-hint { opacity: 1; }
   font-size: 12px;
   color: var(--text-mute);
 }
+
+/* 自定义服务的 emoji 图标（内置服务仍用 SVG） */
+.card__icon .card__emoji {
+  font-size: 15px;
+  line-height: 1;
+}
+
+.svc-form select {
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--field, rgba(255, 255, 255, 0.04));
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.svc-form small {
+  color: var(--text-mute);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+/* 卡片拖动手柄 / 拖放反馈 / 停用态 */
+.card__grip {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  margin-right: 2px;
+  border: 0;
+  background: transparent;
+  color: var(--text-mute);
+  font-size: 11px;
+  line-height: 1;
+  cursor: grab;
+  opacity: 0.45;
+  transition: opacity 0.15s ease;
+}
+
+.card__grip:hover {
+  opacity: 1;
+}
+
+.card__grip:active {
+  cursor: grabbing;
+}
+
+.card[data-dragging="1"] {
+  opacity: 0.35;
+}
+
+.card[data-drop-target="1"] {
+  outline: 2px dashed var(--accent, #2dd4bf);
+  outline-offset: 2px;
+}
+
+.card[data-disabled="1"] {
+  opacity: 0.55;
+  filter: grayscale(0.45);
+}
+
+.card[data-disabled="1"] .card__state-text {
+  color: var(--text-mute);
+}

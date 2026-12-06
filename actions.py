@@ -57,13 +57,13 @@ def _port_open(port: int, timeout: float = 0.35, host: str = "127.0.0.1") -> boo
         return sock.connect_ex((host, port)) == 0
 
 
-def _wait_port(port: int, seconds: float) -> bool:
+def _wait_port(port: int, seconds: float, host: str = "127.0.0.1") -> bool:
     deadline = time.time() + seconds
     while time.time() < deadline:
-        if _port_open(port):
+        if _port_open(port, host=host):
             return True
         time.sleep(0.4)
-    return _port_open(port)
+    return _port_open(port, host=host)
 
 
 
@@ -219,7 +219,8 @@ def _spawn(spec: dict) -> int | None:
     env = os.environ.copy()
     env.update({k: str(v) for k, v in (spec.get("env") or {}).items()})
 
-    if kind == "bat":
+    is_bat = kind == "bat" or (kind == "spawn" and str(path).lower().endswith((".bat", ".cmd")))
+    if is_bat:
         args = ["cmd.exe", "/c", path]
     else:
         args = [path] + list(spec.get("args") or [])
@@ -278,13 +279,14 @@ def _pid_alive(pid: int) -> bool:
 def _start_if_down(service: dict) -> dict:
     port = int(service["port"])
     key = service["key"]
-    if _port_open(port):
+    if _port_open(port, host=str(service.get("host") or "127.0.0.1")):
         _STARTING.pop(key, None)
         return {"started": False, "message": "已经在运行"}
 
     # 打包版只做「壳」：别人的机器上不该被我们拉起 ComfyUI / AstrBot 这类本地程序，
     # 那些启动命令写的是我们自己的路径，在别人那儿必然是错的。
-    if profile.IS_PORTABLE:
+    # 自定义服务是用户自己填的命令（路径就在他自己机器上），打包档也照办
+    if profile.IS_PORTABLE and not service.get("custom"):
         return {
             "started": False,
             "message": "打包版不替你启动本机程序：请自己启动它，然后点刷新",
@@ -314,7 +316,7 @@ def _start_if_down(service: dict) -> dict:
     _STARTING[key] = {"ts": now, "pid": pid}
 
     wait = float(spec.get("wait", 3))
-    up = _wait_port(port, wait)
+    up = _wait_port(port, wait, str(service.get("host") or "127.0.0.1"))
     if up:
         _STARTING.pop(key, None)
         return {"started": True, "message": "已启动并开始监听端口"}
@@ -364,6 +366,12 @@ def load_service(key: str) -> dict:
     service = config.SERVICE_BY_KEY.get(key)
     if not service:
         return {"ok": False, "message": f"未知服务 {key}"}
+
+    # 停用中的服务：控制台不再碰它（启用走 /api/service/<key>/enable）
+    disabled = {str(item) for item in (profile.get("disabled") or [])}
+    if str(key) in disabled:
+        return {"ok": False,
+                "message": f"「{service.get('name')}」已停用：在卡片上右键 → 启用，再来加载"}
 
     # 打包版只连接、不启动（ollama 的 load 只是把模型压进显存，不拉新进程，允许）
     if profile.IS_PORTABLE and key != "ollama" and service.get("start"):
@@ -462,7 +470,39 @@ def unload_service(key: str) -> dict:
             return {"ok": False, "message": "找到进程但结束失败（可能权限不足）"}
         return {"ok": True, "message": f"已停止 VCClient（结束 {len(killed)} 个进程）"}
 
-    return {"ok": False, "message": "这个服务还不支持卸载"}
+    # 自定义服务与其它按端口能找到的：结束它的进程树
+    port = int(service["port"])
+    host = str(service.get("host") or "127.0.0.1")
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        return {"ok": False, "message": "这是另一台机器上的服务，本机没法替你停"}
+    pid = ports.owner_pid(port)
+    if not pid:
+        return {"ok": True, "message": f"{service.get('name')} 没在运行"}
+    killed = ports.kill_tree(pid)
+    if not killed:
+        return {"ok": False, "message": "找到进程但结束失败（可能权限不足）"}
+    return {"ok": True, "message": f"已停止「{service.get('name')}」（结束 {len(killed)} 个进程）"}
+
+
+def stop_service(key: str) -> dict:
+    """停用用：按端口结束整个进程树，不管它是谁拉起来的。
+
+    和 unload_service 的区别：unload 只释放显存（Ollama 卸模型、ComfyUI 调 /free），
+    进程还在；停用要的是"别再跑了"，所以直接结束进程树。
+    """
+    service = config.SERVICE_BY_KEY.get(key)
+    if not service:
+        return {"ok": False, "message": f"未知服务 {key}"}
+    host = str(service.get("host") or "127.0.0.1")
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        return {"ok": False, "message": "这是另一台机器上的服务，本机没法替你停"}
+    pid = ports.owner_pid(int(service["port"]))
+    if not pid:
+        return {"ok": True, "message": f"「{service.get('name')}」本来就没在运行"}
+    killed = ports.kill_tree(pid)
+    if not killed:
+        return {"ok": False, "message": "找到进程但结束失败（可能权限不足）"}
+    return {"ok": True, "message": f"已停止「{service.get('name')}」（结束 {len(killed)} 个进程）"}
 
 
 def unload_many(keys: list[str]) -> list[dict]:
@@ -523,7 +563,8 @@ def _model_fit(item: dict) -> dict:
 
 
 def service_usage(service: dict, vram_map: dict[int, int],
-                  loaded_models: list[dict], pid=_PID_UNKNOWN) -> dict:
+                  loaded_models: list[dict], pid=_PID_UNKNOWN,
+                  claimed: set[int] | None = None) -> dict:
     """一个服务现在占了多少显存/内存。
 
     显存 = 它自己的进程 + 它认领的 Ollama 模型（模型归谁由 config 里的 models 决定）
@@ -536,6 +577,14 @@ def service_usage(service: dict, vram_map: dict[int, int],
     port = int(service["port"])
     if pid is _PID_UNKNOWN:
         pid = ports.owner_pid(port) if _port_open(port) else None
+
+    # 同一个进程被两张卡认领（内置卡 + 指向同一端口的自定义卡）时不要重复计账：
+    # 先到先得，后来的只标「共用」，数字显示 0。
+    if claimed is not None and pid:
+        if pid in claimed:
+            return {"vram_bytes": 0, "ram_bytes": 0, "pids": [pid],
+                    "models": [], "loaded": False, "shared": True}
+        claimed.add(pid)
     pids = [pid] if pid else []
     by_name = {m.get("name"): m for m in loaded_models}
     names = {n: int(m.get("size_vram") or 0) for n, m in by_name.items()}
@@ -574,6 +623,8 @@ def service_usage(service: dict, vram_map: dict[int, int],
         "models": claimed,
         "loaded": bool(vram_bytes),
     }
+
+
 
 
 

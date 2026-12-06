@@ -229,6 +229,22 @@ class TestCustomServices(unittest.TestCase):
         self.assertTrue(entry["custom"])
         self.assertEqual(entry["ui"], "http://192.168.1.9:8642")
 
+    def test_preset_fills_health_icon_and_role(self) -> None:
+        entry = config._custom_services([
+            {"name": "我的 ComfyUI", "type": "comfyui", "url": "http://127.0.0.1:8188"},
+        ])[0]
+        self.assertEqual(entry["health"], "/system_stats")
+        self.assertEqual(entry["icon"], "🎨")
+        self.assertEqual(entry["role"], "ComfyUI")
+
+    def test_start_command_becomes_spawn_spec(self) -> None:
+        entry = config._custom_services([
+            {"name": "工作台", "url": "http://127.0.0.1:8642",
+             "start": r"D:\AI\agent\start.bat", "cwd": r"D:\AI\agent"},
+        ])[0]
+        self.assertEqual(entry["start"]["kind"], "spawn")
+        self.assertEqual(entry["start"]["cwd"], r"D:\AI\agent")
+
     def test_save_and_delete_roundtrip(self) -> None:
         saved = console_server._save_custom_service({"name": "演示用", "url": "127.0.0.1:9999"})
         self.assertTrue(saved["ok"])
@@ -239,9 +255,80 @@ class TestCustomServices(unittest.TestCase):
         data = json.loads(_SETTINGS.read_text(encoding="utf-8"))
         self.assertNotIn("services", data)
 
+    def test_save_keeps_optional_fields(self) -> None:
+        saved = console_server._save_custom_service({
+            "name": "带启动", "url": "http://127.0.0.1:8642",
+            "type": "generic", "health": "/api/health",
+            "start": r"D:\x\run.bat", "cwd": r"D:\x",
+        })
+        self.assertTrue(saved["ok"])
+        data = json.loads(_SETTINGS.read_text(encoding="utf-8"))
+        entry = data["services"][0]
+        self.assertEqual(entry["health"], "/api/health")
+        self.assertEqual(entry["start"], r"D:\x\run.bat")
+        console_server._delete_custom_service({"name": "带启动"})
+
     def test_rejects_bad_input(self) -> None:
         self.assertFalse(console_server._save_custom_service({"name": "", "url": "http://x"})["ok"])
         self.assertFalse(console_server._save_custom_service({"name": "x", "url": "ftp://x"})["ok"])
+
+
+class TestPortableCustomStart(unittest.TestCase):
+    """用户自己配的启动命令，在打包档也要照办（内置服务才拦）。"""
+
+    def test_custom_with_start_is_loadable_in_portable(self) -> None:
+        service = {"key": "custom-1", "host": "127.0.0.1", "port": 8642, "custom": True}
+        definition = dict(service, start={"kind": "spawn", "path": r"D:\x\run.bat"})
+        console_server.config.SERVICE_BY_KEY["custom-1"] = definition
+        try:
+            self.assertTrue(console_server._can_load(service))
+        finally:
+            console_server.config.SERVICE_BY_KEY.pop("custom-1", None)
+
+    def test_builtin_still_blocked_in_portable(self) -> None:
+        service = {"key": "startable", "host": "127.0.0.1", "port": 39271}
+        self.assertFalse(console_server._can_load(service))
+
+
+class TestDuplicateAccounting(unittest.TestCase):
+    def test_second_card_with_same_pid_reports_shared(self) -> None:
+        service = {"key": "ollama", "port": 1, "models": []}
+        claimed: set[int] = set()
+        first = actions.service_usage(service, {}, [], pid=4321, claimed=claimed)
+        second = actions.service_usage({"key": "custom-1", "port": 1}, {}, [], pid=4321, claimed=claimed)
+        self.assertFalse(first.get("shared", False))
+        self.assertTrue(second["shared"])
+        self.assertEqual(second["vram_bytes"], 0)
+
+
+class TestDisable(unittest.TestCase):
+    """停用 = 控制台不再碰它；启用后恢复。"""
+
+    def tearDown(self) -> None:
+        console_server._set_disabled("startable", False)
+
+    def test_disable_blocks_load_and_shows_in_status(self) -> None:
+        result = console_server._set_disabled("startable", True)
+        self.assertTrue(result["ok"])
+        payload = console_server.status_payload()
+        entry = next(s for s in payload["services"] if s["key"] == "startable")
+        self.assertTrue(entry["disabled"])
+        self.assertFalse(entry["loadable"])
+        refused = actions.load_service("startable")
+        self.assertFalse(refused["ok"])
+        self.assertIn("已停用", refused["message"])
+
+    def test_enable_restores(self) -> None:
+        console_server._set_disabled("startable", True)
+        console_server._set_disabled("startable", False)
+        payload = console_server.status_payload()
+        entry = next(s for s in payload["services"] if s["key"] == "startable")
+        self.assertFalse(entry["disabled"])
+
+    def test_ollama_cannot_be_disabled(self) -> None:
+        # SERVICES 里的 ollama 是桩：没有 start 也不是 custom
+        result = console_server._set_disabled("ollama", True)
+        self.assertFalse(result["ok"])
 
 
 class TestGallery(unittest.TestCase):

@@ -20,7 +20,7 @@ from pathlib import Path
 CONSOLE_HOST = "127.0.0.1"
 CONSOLE_PORT = 9000
 CONSOLE_NAME = "本地 AI 控制台"
-CONSOLE_VERSION = "0.5.0"
+CONSOLE_VERSION = "0.5.1"
 
 # 打包（PyInstaller）后源码被打进 exe，__file__ 不再指向项目目录：
 # 此时前端静态文件在 sys._MEIPASS/web（--add-data "web;web" 的落点）。
@@ -221,8 +221,28 @@ SERVICE_BY_KEY = {s["key"]: s for s in SERVICES}
 
 # ---------------------------------------------------------------- 自定义服务
 # settings.json 里可以加任意本地/局域网服务，它们会作为卡片出现：
-#   "services": [{"name": "我的工作台", "url": "http://127.0.0.1:8642"}]
-# 这样「AI 工作台」「VCClient」这类自用程序，在别人的机器上也能换成他们自己的东西。
+#   "services": [{"name": "我的工作台", "type": "generic", "url": "http://127.0.0.1:8642",
+#                 "start": "D:\\AI\\agent\\start.bat", "cwd": "D:\\AI\\agent"}]
+#
+# 只保留三个"填空"字段（依据：Homarr/Homepage 的抱怨都集中在 YAML 太长；
+# 32k～38k star 的面板里，用户真正会填的就是 类型 / 启动命令 / 健康路径）：
+#   type   —— 选完自动带出端口、健康路径、图标
+#   start  —— 启动命令（.bat / .exe），没有它就只是一张书签，面板的"启停"护城河就没了
+#   health —— 端口通≠就绪；ComfyUI 加载几十秒，灯提前绿会让用户点进去白屏
+SERVICE_PRESETS: dict[str, dict] = {
+    "generic":     {"label": "通用 HTTP 服务", "port": None,  "health": "/",          "icon": "◆"},
+    "ollama":      {"label": "Ollama",         "port": 11434, "health": "/api/tags",   "icon": "🦙"},
+    "comfyui":     {"label": "ComfyUI",        "port": 8188,  "health": "/system_stats", "icon": "🎨"},
+    "llamacpp":    {"label": "llama.cpp server", "port": 8080, "health": "/health",    "icon": "🧠"},
+    "vllm":        {"label": "vLLM",           "port": 8000,  "health": "/health",     "icon": "⚡"},
+    "lmstudio":    {"label": "LM Studio server", "port": 1234, "health": "/v1/models", "icon": "🧩"},
+    "openwebui":   {"label": "Open WebUI",     "port": 3000,  "health": "/",           "icon": "💬"},
+    "sillytavern": {"label": "SillyTavern",    "port": 8001,  "health": "/",           "icon": "🎭"},
+    "sdwebui":     {"label": "SD WebUI",       "port": 7860,  "health": "/",           "icon": "🖼"},
+    "searxng":     {"label": "SearXNG",        "port": 8888,  "health": "/",           "icon": "🔍"},
+}
+
+
 def _custom_services(items) -> list[dict]:
     from urllib.parse import urlparse
 
@@ -234,23 +254,32 @@ def _custom_services(items) -> list[dict]:
         url = str(item.get("url") or "").strip()
         if not name or not url:
             continue
+        kind = str(item.get("type") or "generic").strip() or "generic"
+        preset = SERVICE_PRESETS.get(kind) or SERVICE_PRESETS["generic"]
         parsed = urlparse(url if "://" in url else f"http://{url}")
         host = parsed.hostname or SERVICE_HOST
         port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        command = str(item.get("start") or "").strip()
+        start = None
+        if command:
+            start = {"kind": "spawn", "path": command,
+                     "cwd": str(item.get("cwd") or "").strip(), "wait": 0}
         out.append({
             "key": f"custom-{index + 1}",
             "name": name,
-            "role": str(item.get("role") or "自定义服务"),
+            "role": str(item.get("role") or preset["label"]),
+            "type": kind,
             "port": int(port),
             "host": host,
-            "health": "/",
+            "health": str(item.get("health") or preset["health"]),
             "ui": parsed.geturl(),
             "web_ui": True,
             "detail": None,
             "accent": str(item.get("accent") or "#94a3b8"),
-            "note": str(item.get("note") or "settings.json 里的自定义服务"),
+            "icon": str(item.get("icon") or preset["icon"]),
+            "note": str(item.get("note") or preset["label"]),
             "models": [],
-            "start": None,
+            "start": start,
             "custom": True,
         })
     return out
@@ -270,6 +299,7 @@ OLLAMA_PORT = int((SERVICE_BY_KEY.get("ollama") or {}).get("port") or OLLAMA_POR
 OLLAMA_HOST = str((SERVICE_BY_KEY.get("ollama") or {}).get("host") or SERVICE_HOST)
 COMFY_PORT = int((SERVICE_BY_KEY.get("comfyui") or {}).get("port") or 8188)
 COMFY_HOST = str((SERVICE_BY_KEY.get("comfyui") or {}).get("host") or SERVICE_HOST)
+
 
 
 

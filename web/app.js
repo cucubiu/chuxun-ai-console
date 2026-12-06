@@ -254,6 +254,34 @@ function svgIcon(key) {
 }
 
 /* ------------------------------------------------------------ 服务卡片 */
+let dragKey = null;
+const CARD_ORDER_KEY = "console-card-order";
+
+function cardOrder() {
+  try {
+    const data = JSON.parse(localStorage.getItem(CARD_ORDER_KEY) || "[]");
+    return Array.isArray(data) ? data : [];
+  } catch (error) {
+    return [];
+  }
+}
+
+function saveCardOrder(order) {
+  localStorage.setItem(CARD_ORDER_KEY, JSON.stringify(order));
+}
+
+function applyCardOrder() {
+  const order = cardOrder();
+  if (!order.length) return;
+  const rank = (key) => {
+    const index = order.indexOf(key);
+    return index === -1 ? 999 : index;
+  };
+  const cards = [...els.cards.children];
+  cards.sort((a, b) => rank(a.dataset.key) - rank(b.dataset.key));
+  cards.forEach((item) => els.cards.append(item));
+}
+
 function ensureCard(service) {
   const cached = cardMap.get(service.key);
   if (cached) return cached;
@@ -265,6 +293,8 @@ function ensureCard(service) {
   card.setAttribute("role", "button");
   card.innerHTML = `
     <div class="card__top">
+      <button class="card__grip" type="button" draggable="true"
+              aria-label="拖动调整顺序" title="拖动调整顺序">⠿</button>
       <span class="card__icon"></span>
       <span class="card__ident">
         <span class="card__name"></span>
@@ -318,6 +348,49 @@ function ensureCard(service) {
     unloadOne(card.dataset.key);
   });
 
+  // 右键菜单：停用 / 启用 / 删除（自定义卡）/ 加载 / 卸载
+  card.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    openContextMenu(card.dataset.key, event.clientX, event.clientY);
+  });
+
+  // 拖动排序：只有手柄可拖，避免和"点卡片打开"打架
+  const grip = card.querySelector(".card__grip");
+  grip.addEventListener("click", (event) => event.stopPropagation());
+  grip.addEventListener("dragstart", (event) => {
+    dragKey = card.dataset.key;
+    card.dataset.dragging = "1";
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", dragKey);
+  });
+  grip.addEventListener("dragend", () => {
+    card.dataset.dragging = "";
+    dragKey = null;
+    els.cards.querySelectorAll(".card").forEach((item) => { item.dataset.dropTarget = ""; });
+  });
+  card.addEventListener("dragover", (event) => {
+    if (!dragKey || dragKey === card.dataset.key) return;
+    event.preventDefault();
+    card.dataset.dropTarget = "1";
+  });
+  card.addEventListener("dragleave", () => { card.dataset.dropTarget = ""; });
+  card.addEventListener("drop", (event) => {
+    event.preventDefault();
+    card.dataset.dropTarget = "";
+    const from = dragKey;
+    const to = card.dataset.key;
+    if (!from || from === to) return;
+    const keys = [...els.cards.children]
+      .map((item) => item.dataset.key)
+      .filter((key) => key && key !== from);
+    const at = keys.indexOf(to);
+    if (at < 0) return;
+    keys.splice(at, 0, from);
+    saveCardOrder(keys);
+    applyCardOrder();
+  });
+
   card.querySelector(".card__link").addEventListener("click", (event) => {
     event.stopPropagation();
     const current = serviceMap.get(card.dataset.key);
@@ -337,19 +410,30 @@ function updateCard(card, service) {
   const usage = service.usage || {};
   card.dataset.status = service.status;
   card.dataset.busy = card.dataset.key === pendingTarget?.key ? "1" : "0";
+  card.dataset.disabled = service.disabled ? "1" : "0";
   card.style.setProperty("--accent", service.accent || "#2dd4bf");
   card.setAttribute("aria-label", service.loadable === false
     ? `打开 ${service.name} 界面`
     : `加载 ${service.name}`);
 
-  const stateText = card.dataset.busy === "1"
-    ? "加载中"
-    : STATUS_TEXT[service.status] || service.status;
+  const stateText = service.disabled
+    ? "已停用"
+    : card.dataset.busy === "1"
+      ? "加载中"
+      : STATUS_TEXT[service.status] || service.status;
   card.querySelector(".card__state-text").textContent = stateText;
   card.querySelector(".card__detail").textContent = service.detail || "";
   card.querySelector(".card__link").hidden = !hasWeb && service.key !== "ollama";
-  card.querySelector(".card__usage").textContent =
-    `显存 ${fmtShort(usage.vram_bytes)} · 内存 ${fmtShort(usage.ram_bytes)}`;
+  const iconBox = card.querySelector(".card__icon");
+  const iconHtml = serviceIcon(service);
+  if (iconBox && iconBox.dataset.html !== iconHtml) {
+    iconBox.innerHTML = iconHtml;
+    iconBox.dataset.html = iconHtml;
+  }
+
+  card.querySelector(".card__usage").textContent = usage.shared
+    ? "与另一张卡共用同一进程（不重复计）"
+    : `显存 ${fmtShort(usage.vram_bytes)} · 内存 ${fmtShort(usage.ram_bytes)}`;
 
   // 显存账：每个已加载模型到底在 GPU 还是在内存里。
   // 这是本产品最该说清楚的一件事 —— Ollama 的 /api/ps 给了 size 与 size_vram，
@@ -622,27 +706,78 @@ function openContextMenu(key, x, y) {
 
   const title = document.createElement("div");
   title.className = "ctxmenu__title";
-  title.textContent = `${service.name} · ${STATUS_TEXT[service.status] || service.status}`;
+  title.textContent = `${service.name} · ${service.disabled
+    ? "已停用"
+    : STATUS_TEXT[service.status] || service.status}`;
 
-  const load = document.createElement("button");
-  load.type = "button";
-  load.className = "ctxmenu__item";
-  load.textContent = "一键加载";
-  load.addEventListener("click", () => railLoad(key));
+  const items = [title];
 
-  const unload = document.createElement("button");
-  unload.type = "button";
-  unload.className = "ctxmenu__item";
-  unload.dataset.danger = "1";
-  unload.textContent = "卸载显存";
-  unload.addEventListener("click", () => railUnload(key));
+  const makeItem = (label, handler, danger = false, disabled = false) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "ctxmenu__item";
+    if (danger) button.dataset.danger = "1";
+    button.textContent = label;
+    button.disabled = disabled;
+    if (!disabled) button.addEventListener("click", handler);
+    return button;
+  };
 
-  els.ctxmenu.append(title, load, unload);
+  if (service.disabled) {
+    items.push(makeItem("启用（允许加载）", () => toggleService(key, false)));
+  } else if (service.manageable) {
+    items.push(makeItem("停用（停掉并不再加载）", () => toggleService(key, true)));
+  }
+
+  items.push(makeItem("一键加载", () => railLoad(key), false, service.disabled || service.loadable === false));
+  items.push(makeItem("卸载显存", () => railUnload(key), true));
+
+  if (service.custom) {
+    items.push(makeItem("删除这张卡片", () => deleteCustomCard(service), true));
+  } else {
+    items.push(makeItem("内置服务不能删除", () => {}, false, true));
+  }
+
+  els.ctxmenu.append(...items);
   els.ctxmenu.hidden = false;
 
   const rect = els.ctxmenu.getBoundingClientRect();
   els.ctxmenu.style.left = Math.max(8, Math.min(x, window.innerWidth - rect.width - 8)) + "px";
   els.ctxmenu.style.top = Math.max(8, Math.min(y, window.innerHeight - rect.height - 8)) + "px";
+}
+
+async function toggleService(key, disable) {
+  hideContextMenu();
+  const service = serviceMap.get(key);
+  const pending = toast(disable ? "正在停用…" : "正在启用…", "info", true);
+  try {
+    const result = await postJson(`/api/service/${encodeURIComponent(key)}/${disable ? "disable" : "enable"}`, {});
+    toast(result.message || (result.ok ? "好了" : "失败"), result.ok ? "ok" : "error");
+  } catch (error) {
+    toast(`失败：${error.message}`, "error");
+  } finally {
+    pending.remove();
+    refresh();
+  }
+}
+
+function deleteCustomCard(service) {
+  hideContextMenu();
+  askConfirm(
+    `删除卡片「${service.name}」？\n它的地址、启动命令、健康路径会一起从 settings.json 里清掉，不留残留。\n（不会删除那个程序本身）`,
+    async () => {
+      const pending = toast("正在删除…", "info", true);
+      try {
+        const result = await postJson("/api/services/custom/delete", { name: service.name });
+        toast(result.message || (result.ok ? "已删除" : "删除失败"), result.ok ? "ok" : "error");
+        if (result.ok) setTimeout(() => location.reload(), 700);
+      } catch (error) {
+        toast(`删除失败：${error.message}`, "error");
+      } finally {
+        pending.remove();
+      }
+    },
+  );
 }
 
 async function railLoad(key) {
@@ -829,6 +964,12 @@ function shortName(name) {
   const slash = text.lastIndexOf("/");
   if (slash > 0) text = text.slice(slash + 1);
   return text.length > 22 ? `${text.slice(0, 21)}…` : text;
+}
+
+function serviceIcon(service) {
+  const icon = String((service && service.icon) || "").trim();
+  if (icon && icon.length <= 3) return `<span class="card__emoji">${escapeHtml(icon)}</span>`;
+  return svgIcon(service ? service.key : "");
 }
 
 function escapeHtml(text) {
@@ -3411,32 +3552,85 @@ async function openOllamaDialog() {
 
 /* ------------------------------------------------------------ 自定义服务 */
 let customServices = [];
+let servicePresets = null;
+
+async function loadPresets() {
+  if (servicePresets) return servicePresets;
+  try {
+    const response = await fetch("/api/services/presets", { cache: "no-store" });
+    const data = await response.json();
+    servicePresets = data.presets || {};
+  } catch (error) {
+    servicePresets = {};
+  }
+  return servicePresets;
+}
 
 function openAddService() {
   els.dlgTitle.textContent = "添加自定义服务";
   els.dlgNote.textContent =
-    "填名字和地址就行：任意本地或局域网服务都能变成一张卡片（自己写的 agent、LM Studio、另一台机器的 ComfyUI）。"
-    + "保存后刷新页面出现卡片。";
+    "选一个类型就有默认端口、健康路径和图标；填了启动命令，这张卡就能像内置卡一样一键拉起。"
+    + "保存后刷新页面出现。";
   els.dlgBody.innerHTML = `
     <div class="svc-form">
+      <label>类型<select id="svc-type"></select></label>
       <label>名称<input id="svc-name" type="text" maxlength="24" placeholder="例如：我的 agent"></label>
       <label>地址<input id="svc-url" type="text" placeholder="http://127.0.0.1:8642"></label>
+      <label>健康检查路径
+        <input id="svc-health" type="text" placeholder="/">
+        <small>端口通 ≠ 已就绪。ComfyUI 加载模型要几十秒，这里填 /system_stats 更准</small>
+      </label>
+      <label>启动命令（可选，.bat / .exe）
+        <input id="svc-start" type="text" placeholder="D:\\AI\\agent\\start.bat">
+        <small>不填就只是一张卡片：能打开界面、能看到显存，但不能替你启动</small>
+      </label>
+      <label>工作目录（可选）<input id="svc-cwd" type="text" placeholder="D:\\AI\\agent"></label>
       <button class="btn btn--sm" id="svc-save" type="button">保存并刷新</button>
     </div>
     <p class="svc-sub">已经添加的：</p>
     <div id="svc-list"></div>`;
 
+  loadPresets().then((presets) => { renderServiceForm(presets); });
+  renderCustomList();
+  els.dlgBody.querySelector("#svc-save").addEventListener("click", saveCustomService);
+  if (!els.dialog.open) els.dialog.showModal();
+}
+
+function renderServiceForm(presets) {
+  const select = els.dlgBody.querySelector("#svc-type");
+  if (!select) return;
+  select.innerHTML = Object.entries(presets)
+    .map(([key, item]) => `<option value="${escapeHtml(key)}">${escapeHtml(item.icon || "")} ${escapeHtml(item.label || key)}</option>`)
+    .join("");
+  const apply = () => {
+    const preset = presets[select.value] || {};
+    const url = els.dlgBody.querySelector("#svc-url");
+    if (url && !url.value.trim() && preset.port) url.value = `http://127.0.0.1:${preset.port}`;
+    const health = els.dlgBody.querySelector("#svc-health");
+    if (health && !health.dataset.touched) health.value = preset.health || "/";
+  };
+  select.addEventListener("change", apply);
+  apply();
+  els.dlgBody.querySelector("#svc-health")?.addEventListener("input", (event) => {
+    event.target.dataset.touched = "1";
+  });
+}
+
+function renderCustomList() {
   const list = els.dlgBody.querySelector("#svc-list");
+  if (!list) return;
+  list.innerHTML = "";
   if (!customServices.length) {
     list.innerHTML = '<p class="svc-empty">（还没有）</p>';
+    return;
   }
   for (const service of customServices) {
     const row = document.createElement("div");
     row.className = "svc-row";
     const label = document.createElement("span");
-    label.textContent = service.name;
+    label.textContent = `${service.icon && service.icon.length <= 3 ? `${service.icon} ` : ""}${service.name}`;
     const code = document.createElement("code");
-    code.textContent = service.ui || "";
+    code.textContent = `${service.ui || ""}${service.start ? "  · 可启动" : ""}`;
     const del = document.createElement("button");
     del.className = "btn btn--sm btn--danger";
     del.type = "button";
@@ -3445,17 +3639,21 @@ function openAddService() {
     row.append(label, code, del);
     list.append(row);
   }
-
-  els.dlgBody.querySelector("#svc-save").addEventListener("click", saveCustomService);
-  if (!els.dialog.open) els.dialog.showModal();
 }
 
 async function saveCustomService() {
-  const name = (els.dlgBody.querySelector("#svc-name").value || "").trim();
-  const url = (els.dlgBody.querySelector("#svc-url").value || "").trim();
+  const value = (id) => (els.dlgBody.querySelector(id)?.value || "").trim();
+  const payload = {
+    name: value("#svc-name"),
+    url: value("#svc-url"),
+    type: value("#svc-type") || "generic",
+    health: value("#svc-health"),
+    start: value("#svc-start"),
+    cwd: value("#svc-cwd"),
+  };
   const pending = toast("正在保存…", "info", true);
   try {
-    const result = await postJson("/api/services/custom", { name, url });
+    const result = await postJson("/api/services/custom", payload);
     toast(result.message || (result.ok ? "已保存" : "保存失败"), result.ok ? "ok" : "error");
     if (result.ok) setTimeout(() => location.reload(), 700);
   } catch (error) {
@@ -3507,6 +3705,8 @@ function render(data) {
     if (portable && SELF_ONLY_SERVICES.has(service.key)) continue;
     updateCard(ensureCard(service), service);
   }
+
+  applyCardOrder();
 
   const total = portable ? visible.length : (summary.total || services.length);
   const onlineCount = portable
@@ -3969,6 +4169,8 @@ initTheme();
 syncArtSize();
 syncArtScroll();
 startLoop();
+
+
 
 
 

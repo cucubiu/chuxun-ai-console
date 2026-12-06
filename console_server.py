@@ -252,6 +252,9 @@ def probe_service(service: dict, listening: dict[int, int] | None = None) -> dic
         "accent": service.get("accent"),
         "health": service.get("health"),
         "custom": bool(service.get("custom")),
+        "manageable": bool(service.get("start") or service.get("custom")),
+        "icon": service.get("icon"),
+        "type": service.get("type"),
     }
 
     if not _port_up(port, listening, host):
@@ -303,6 +306,47 @@ def probe_all(listening: dict[int, int] | None = None) -> list[dict]:
         return list(pool.map(lambda svc: probe_service(svc, listening), config.SERVICES))
 
 
+def _disabled_keys() -> list[str]:
+    value = profile.get("disabled")
+    if not isinstance(value, list):
+        return []
+    return [str(item) for item in value if str(item).strip()]
+
+
+def _is_disabled(key: str) -> bool:
+    return key in _disabled_keys()
+
+
+def _set_disabled(key: str, disabled: bool) -> dict:
+    """停用 / 启用：只写 settings.json 的一个键，卡片和加载都按它走。
+
+    停用的语义是「控制台再也不碰它」：立刻停掉当前进程，之后拒绝加载。
+    不做"后台循环反复杀"——那会在你手动开它画图时把渲染打断（这条是刻意的取舍）。
+    """
+    definition = config.SERVICE_BY_KEY.get(key)
+    if not definition:
+        return {"ok": False, "message": f"未知服务 {key}"}
+    if not definition.get("start") and not definition.get("custom"):
+        return {"ok": False, "message": "这个服务是系统常驻的（没有启动命令），停用没有意义"}
+
+    keys = [item for item in _disabled_keys() if item != key]
+    if disabled:
+        keys.append(key)
+    try:
+        profile.set_value("disabled", keys or None)
+    except OSError as exc:
+        return {"ok": False, "message": f"写 settings.json 失败：{exc}"}
+
+    if not disabled:
+        return {"ok": True, "message": f"「{definition.get('name')}」已启用，下次点卡片就会加载"}
+
+    stopped = actions.unload_service(key)
+    killed = actions.stop_service(key)
+    tail = "" if stopped.get("ok") else f"（释放显存时出错：{stopped.get('message')}）"
+    kill_tail = "" if killed.get("ok") else f"（停进程时出错：{killed.get('message')}）"
+    return {"ok": True, "message": f"「{definition.get('name')}」已停用{tail}{kill_tail}"}
+
+
 def _is_local(service: dict) -> bool:
     return str(service.get("host") or "127.0.0.1") in ("127.0.0.1", "localhost", "::1")
 
@@ -340,7 +384,12 @@ def _save_custom_service(payload: dict) -> dict:
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         return {"ok": False, "message": "地址写成 http://主机:端口 的形式，例如 http://127.0.0.1:8642"}
     items = [item for item in _custom_items() if str(item.get("name")) != name]
-    items.append({"name": name, "url": parsed.geturl()})
+    entry: dict = {"name": name, "url": parsed.geturl()}
+    for field in ("type", "health", "start", "cwd", "icon"):
+        value = str(payload.get(field) or "").strip()
+        if value:
+            entry[field] = value
+    items.append(entry)
     try:
         profile.set_value("services", items)
         _refresh_custom_services()
@@ -370,11 +419,16 @@ def _can_load(service: dict) -> bool:
     注意：这里的 service 是探活结果，不含 start 定义，要去 config 里查原始定义。
     """
     key = service.get("key")
+    if _is_disabled(key):
+        return False
     if key == "ollama":
         return True
     if not _is_local(service):
         return False
     definition = config.SERVICE_BY_KEY.get(key) or {}
+    # 自定义服务是用户自己填的命令（路径在他自己机器上），打包档也照办
+    if definition.get("custom"):
+        return bool(definition.get("start"))
     return bool(definition.get("start")) and not profile.IS_PORTABLE
 
 
@@ -404,11 +458,14 @@ def status_payload() -> dict:
         s["key"] == "ollama" and s["status"] != STATUS_OFFLINE for s in services
     )
     loaded_models = actions.ollama_models() if ollama_online else []
+    claimed: set[int] = set()
     for service in services:
         service["usage"] = actions.service_usage(
             service, vram_map, loaded_models,
             pid=listening.get(int(service["port"])),
+            claimed=claimed,
         )
+        service["disabled"] = _is_disabled(service["key"])
         service["loadable"] = _can_load(service)
         service["unloadable"] = _can_unload(service)
 
@@ -497,6 +554,8 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 self._json(envcheck.report())
             elif path == "/api/setup":
                 self._json(setup_wizard.state())
+            elif path == "/api/services/presets":
+                self._json({"ok": True, "presets": config.SERVICE_PRESETS})
             elif path == "/api/open-link":
                 query = parse_qs(urlparse(self.path).query)
                 self._json(open_external(unquote((query.get("url") or [""])[0])))
@@ -585,6 +644,9 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 self._json(_save_custom_service(payload))
             elif path == "/api/services/custom/delete":
                 self._json(_delete_custom_service(payload))
+            elif len(parts) == 4 and parts[:2] == ["api", "service"] \
+                    and parts[3] in ("disable", "enable"):
+                self._json(_set_disabled(parts[2], parts[3] == "disable"))
             elif len(parts) == 4 and parts[:2] == ["api", "service"] \
                     and parts[3] in ("load", "unload"):
                 key, action = parts[2], parts[3]
@@ -781,6 +843,9 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+
 
 
 
