@@ -25,12 +25,13 @@ import ctypes
 from ctypes import wintypes
 
 import cloud
+import config
 
 import actions
 import profile
 
-COMFY = "http://127.0.0.1:8188"
-OLLAMA = "http://127.0.0.1:11434"
+COMFY = f"http://{config.COMFY_HOST}:{config.COMFY_PORT}"
+OLLAMA = f"http://{config.OLLAMA_HOST}:{config.OLLAMA_PORT}"
 OUTPUT_DIR = Path(r"D:\AI\ComfyUI\output")  # 自用默认；portable 档用 output_dir() 取 settings
 
 
@@ -231,7 +232,15 @@ def _wf_zimage(unet: str, clip: str, vae: str, prompt: str, w: int, h: int, seed
 
 
 # ---------------------------------------------------------------- 反推提示词
-VISION_MODEL = "qwen3.5:9b"
+VISION_HINTS = ("vision", "vl", "llava", "heretic")
+
+
+def vision_model() -> str:
+    """反推提示词要视觉模型：settings.vision_model > 名字里带 vision/vl/llava > 第一个对话模型。
+
+    原来写死 qwen3.5:9b，那个模型早就删了，反推功能一直是坏的（2026-12-06 修）。
+    """
+    return actions.pick_model(VISION_HINTS, "vision_model")
 DESCRIBE_PROMPT = (
     "You are a prompt engineer. Look at this image and write ONE English text-to-image prompt "
     "that would recreate it. Cover: subject, appearance, clothing, scene, lighting, style, camera. "
@@ -240,7 +249,11 @@ DESCRIBE_PROMPT = (
 
 
 def describe(image_base64: str) -> dict:
-    """图片 → 英文提示词（qwen3.5:9b 视觉）。先让 ComfyUI 让出显存。"""
+    """图片 → 英文提示词（用本机视觉模型）。先让 ComfyUI 让出显存。"""
+    model = vision_model()
+    if not model:
+        return {"ok": False,
+                "message": "这台机器上没有可用的对话模型，反推需要能看图的模型（如 qwen3-vl / llava）"}
     if not image_base64:
         return {"ok": False, "message": "没有收到图片"}
     if "," in image_base64[:100]:          # 容忍 data URL
@@ -250,7 +263,7 @@ def describe(image_base64: str) -> dict:
         comfy_free()
 
     payload = {
-        "model": VISION_MODEL,
+        "model": model,
         "stream": False,
         "messages": [{
             "role": "user",
@@ -269,7 +282,7 @@ def describe(image_base64: str) -> dict:
         return {"ok": False, "message": "模型没有输出"}
     content = content.strip().strip('"').strip("'").strip("`").strip()
     first = content.split("\n\n")[0].strip()
-    return {"ok": True, "prompt": first or content, "model": VISION_MODEL}
+    return {"ok": True, "prompt": first or content, "model": model}
 
 def free_vram() -> dict:
     """手动让 ComfyUI 释放模型和缓存（准备切回聊天/变声时用）。"""
@@ -676,7 +689,7 @@ def zip_images(names: list[str]) -> tuple[bytes | None, str | None]:
     return buffer.getvalue(), f"console-images-{stamp}.zip"
 
 # ---------------------------------------------------------------- 提示词翻译
-OLLAMA_API = "http://127.0.0.1:11434"
+OLLAMA_API = f"http://{config.OLLAMA_HOST}:{config.OLLAMA_PORT}"
 TRANSLATE_PROMPT = (
     "Translate the user's Chinese text-to-image prompt into natural English. "
     "Keep visual details, style and camera words. Output ONLY the English prompt, "
@@ -760,10 +773,10 @@ def _translate_model(preferred: str | None = None) -> str | None:
         tags = [m.get("name") for m in (_ollama_json("/api/tags", timeout=5).get("models") or [])]
     except (OSError, ValueError, RuntimeError, urllib.error.URLError):
         return None
-    for preferred in ("qwen3.5:4b", "qwen3.5:4b-bot", "qwen3.5:9b", "qwen3.5:9b-bot"):
-        if preferred in tags:
-            return preferred
-    return next((name for name in tags if name and "qwen" in name), None)
+    picked = actions.pick_model()
+    if picked:
+        return picked
+    return tags[0] if tags else None
 
 
 def translate(prompt: str, model: str | None = None) -> dict:
@@ -801,6 +814,8 @@ def translate(prompt: str, model: str | None = None) -> dict:
     if not result:
         return {"ok": False, "message": "翻译模型没有输出"}
     return {"ok": True, "prompt": result, "model": model}
+
+
 
 
 

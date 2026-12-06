@@ -30,21 +30,22 @@ SELF_ONLY_KEYS = frozenset({"workbench", "vcclient"})
 TIMEOUT = 1.2
 
 
-def _http_ok(port: int, path: str, timeout: float = TIMEOUT) -> tuple[bool, bytes]:
+def _http_ok(port: int, path: str, timeout: float = TIMEOUT,
+             host: str = "127.0.0.1") -> tuple[bool, bytes]:
     try:
         with urllib.request.urlopen(
-            f"http://127.0.0.1:{port}{path}", timeout=timeout
+            f"http://{host}:{port}{path}", timeout=timeout
         ) as response:
             return response.status == 200, response.read(65536)
     except (OSError, urllib.error.URLError, ValueError):
         return False, b""
 
 
-def _port_open(port: int) -> bool:
+def _port_open(port: int, host: str = "127.0.0.1") -> bool:
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.settimeout(0.4)
     try:
-        return sock.connect_ex(("127.0.0.1", port)) == 0
+        return sock.connect_ex((host, port)) == 0
     except OSError:
         return False
     finally:
@@ -64,6 +65,12 @@ def _item(key, name, role, status, detail, hint, port=None) -> dict:
 
 
 # ---------------------------------------------------------------- 各项检测
+def _service_host(key: str) -> str:
+    """服务主机：settings.json 的 <key>_host 优先，其次服务表，最后回环地址。"""
+    service = config.SERVICE_BY_KEY.get(key) or {}
+    return str(profile.get(f"{key}_host") or service.get("host") or config.SERVICE_HOST)
+
+
 def _service_port(key: str, fallback: int) -> int:
     """服务端口：settings.json 优先，其次服务表，最后给个兜底常量。
 
@@ -76,12 +83,13 @@ def _service_port(key: str, fallback: int) -> int:
 
 def _check_ollama() -> dict:
     port = _service_port("ollama", config.OLLAMA_PORT)
-    if not _port_open(port):
+    host = _service_host("ollama")
+    if not _port_open(port, host):
         return _item("ollama", "Ollama", "模型底座", STATUS_MISSING,
                      f"端口 {port} 没有响应",
                      "先安装并启动 Ollama（ollama.com 下载），装完 `ollama serve` 或开桌面端",
                      port)
-    ok, body = _http_ok(port, "/api/tags")
+    ok, body = _http_ok(port, "/api/tags", host=host)
     if not ok:
         return _item("ollama", "Ollama", "模型底座", STATUS_PARTIAL,
                      f"端口 {port} 在监听，但 /api/tags 没应答",
@@ -108,11 +116,12 @@ def _check_ollama() -> dict:
 
 def _check_comfyui() -> dict:
     port = _service_port("comfyui", 8188)
-    if not _port_open(port):
+    host = _service_host("comfyui")
+    if not _port_open(port, host):
         return _item("comfyui", "ComfyUI", "生图", STATUS_MISSING,
                      f"端口 {port} 没有响应",
                      "先自己启动 ComfyUI（本控制台不替你装、也不替你启动它）", port)
-    ok, body = _http_ok(port, "/system_stats")
+    ok, body = _http_ok(port, "/system_stats", host=host)
     if not ok:
         return _item("comfyui", "ComfyUI", "生图", STATUS_PARTIAL,
                      f"端口 {port} 在监听，但 /system_stats 没应答",
@@ -158,7 +167,7 @@ def _check_astrbot() -> dict:
         return _item("astrbot", "AstrBot", "QQ 机器人", STATUS_PARTIAL,
                      f"目录在，但没找到 data/cmd_config.json",
                      "先运行一次 AstrBot（原生 WebUI）让它生成配置，再刷新这里", port)
-    if not _port_open(port):
+    if not _port_open(port, _service_host("astrbot")):
         return _item("astrbot", "AstrBot", "QQ 机器人", STATUS_PARTIAL,
                      "配置读得到，但进程没在跑",
                      "启动 AstrBot 的 main.py，或在本面板点「加载这个服务」（自用档会替你启动）", port)
@@ -167,7 +176,7 @@ def _check_astrbot() -> dict:
 
 def _check_workbench() -> dict:
     port = _service_port("workbench", 8642)
-    if not _port_open(port):
+    if not _port_open(port, _service_host("workbench")):
         return _item("workbench", "AI 工作台", "聊天 + 干活", STATUS_MISSING,
                      f"端口 {port} 没有响应",
                      "这是本项目的另一个程序（D:\\AI\\agent），没有就忽略这张卡片", port)
@@ -176,7 +185,7 @@ def _check_workbench() -> dict:
 
 def _check_vcclient() -> dict:
     port = _service_port("vcclient", 18888)
-    if not _port_open(port):
+    if not _port_open(port, _service_host("vcclient")):
         return _item("vcclient", "VCClient", "实时变声", STATUS_MISSING,
                      f"端口 {port} 没有响应",
                      "没有变声需求就忽略这张卡片", port)
@@ -216,4 +225,6 @@ def report() -> dict:
         "notes": notes,
         "settings_path": str(profile.settings_path()),
     }
+
+
 

@@ -3001,3 +3001,57 @@ body[data-art="on"] .art-hint { opacity: 1; }
 
 .setup__cloud-form { display: grid; gap: 6px; margin-top: 8px; }
 .setup__cloud-form .setup__field { justify-content: flex-end; }
+
+/* ------------------------------------------------------------ 自定义服务表单 */
+.svc-form {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.svc-form label {
+  display: grid;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+
+.svc-form input {
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--field, rgba(255, 255, 255, 0.04));
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+.svc-sub {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: var(--text-mute);
+}
+
+.svc-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 0;
+  border-top: 1px dashed var(--line);
+  font-size: 12.5px;
+}
+
+.svc-row code {
+  flex: 1;
+  color: var(--text-mute);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.svc-empty {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-mute);
+}

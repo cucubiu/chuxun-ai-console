@@ -37,10 +37,12 @@ _STARTING: dict[str, dict] = {}
 
 # ---------------------------------------------------------------- HTTP 小工具
 def _request(port: int, path: str, method: str = "GET",
-             payload: dict | None = None, timeout: float = 2.0) -> tuple[int, bytes]:
+             payload: dict | None = None, timeout: float = 2.0,
+             host: str | None = None) -> tuple[int, bytes]:
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    target = host or config.OLLAMA_HOST
     request = urllib.request.Request(
-        f"http://127.0.0.1:{port}{path}",
+        f"http://{target}:{port}{path}",
         data=data,
         method=method,
         headers={"Content-Type": "application/json"} if data else {},
@@ -49,10 +51,10 @@ def _request(port: int, path: str, method: str = "GET",
         return response.status, response.read()
 
 
-def _port_open(port: int, timeout: float = 0.35) -> bool:
+def _port_open(port: int, timeout: float = 0.35, host: str = "127.0.0.1") -> bool:
     with socket.socket() as sock:
         sock.settimeout(timeout)
-        return sock.connect_ex(("127.0.0.1", port)) == 0
+        return sock.connect_ex((host, port)) == 0
 
 
 def _wait_port(port: int, seconds: float) -> bool:
@@ -65,20 +67,34 @@ def _wait_port(port: int, seconds: float) -> bool:
 
 
 
-COMFY_PORT = 8188
+COMFY_PORT = config.COMFY_PORT          # settings.json 可覆盖
 
 
 def _comfy_free_vram() -> None:
     """准备加载 Ollama 模型前，先让 ComfyUI 吐显存，避免 16GB 撞爆。"""
-    if not _port_open(COMFY_PORT):
+    if not _port_open(COMFY_PORT, host=config.COMFY_HOST):
         return
     try:
         _request(COMFY_PORT, "/free", "POST",
-                 {"unload_models": True, "free_memory": True}, timeout=30)
+                 {"unload_models": True, "free_memory": True}, timeout=30,
+                 host=config.COMFY_HOST)
         time.sleep(1.0)
     except (OSError, urllib.error.URLError):
         pass
 # ---------------------------------------------------------------- Ollama
+def ollama_installed(port: int | None = None) -> list[dict]:
+    """已安装的模型（/api/tags）。和 /api/ps 不是一回事：
+    ps 只列"已经压进显存"的，tags 才是这台机器上到底装了什么。"""
+    port = port or config.OLLAMA_PORT
+    try:
+        code, body = _request(port, "/api/tags", timeout=3.0)
+        if code != 200:
+            return []
+        return json.loads(body.decode("utf-8", "replace")).get("models") or []
+    except (OSError, urllib.error.URLError, json.JSONDecodeError):
+        return []
+
+
 def ollama_models(port: int | None = None) -> list[dict]:
     port = port or config.OLLAMA_PORT
     try:
@@ -184,10 +200,11 @@ def ollama_unload(models: list[str], port: int | None = None) -> dict:
 
 
 # ---------------------------------------------------------------- ComfyUI
-def comfy_free(port: int) -> dict:
+def comfy_free(port: int, host: str | None = None) -> dict:
     try:
         code, _ = _request(port, "/free", "POST",
-                           {"unload_models": True, "free_memory": True}, timeout=15)
+                           {"unload_models": True, "free_memory": True}, timeout=15,
+                           host=host or config.COMFY_HOST)
     except (OSError, urllib.error.URLError) as exc:
         return {"ok": False, "message": f"ComfyUI /free 失败：{exc}"}
     if code >= 400:
@@ -316,14 +333,30 @@ def _pick_default_model() -> str:
     改为：settings.json 的 default_model > /api/tags 里第一个非 embedding 模型。
     返回空串表示这台机器一个对话模型都没有（调用方要给可读的提示）。
     """
-    configured = str(profile.get("default_model") or "").strip()
+    return pick_model()
+
+
+_EMBED_HINTS = ("embed", "bge-", "e5-", "gte-")
+
+
+def pick_model(prefer: tuple[str, ...] = (),
+               configured_key: str = "default_model") -> str:
+    """选一个能用的对话模型：settings 指定 > 关键词偏好 > 第一个非 embedding。
+
+    `prefer` 用来区分用途，例如反推提示词需要视觉模型，就传 ("vision","vl","llava")。
+    找不到返回空串，调用方必须给可读提示，不许静默失败。
+    """
+    configured = str(profile.get(configured_key) or "").strip()
     if configured:
         return configured
+    names = [str(m.get("name") or "") for m in ollama_installed()]
+    chat = [n for n in names if n and not any(h in n.lower() for h in _EMBED_HINTS)]
+    for token in prefer:
+        for name in chat:
+            if token in name.lower():
+                return name
     if not profile.IS_PORTABLE:
         return config.OLLAMA_DEFAULT_MODEL
-    names = [str(m.get("name") or "") for m in ollama_models()]
-    chat = [n for n in names
-            if n and not any(h in n.lower() for h in ("embed", "bge-", "e5-"))]
     return chat[0] if chat else ""
 
 
@@ -541,6 +574,9 @@ def service_usage(service: dict, vram_map: dict[int, int],
         "models": claimed,
         "loaded": bool(vram_bytes),
     }
+
+
+
 
 
 

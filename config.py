@@ -188,18 +188,24 @@ SERVICES: list[dict] = [
     },
 ]
 
-# ---------------------------------------------------------------- 端口覆盖（打包档）
-# 别人的 Ollama / ComfyUI 可能不在默认端口：settings.json 里写 ollama_port / comfyui_port
-# 就能同时影响「环境检测」和「卡片探活」，不至于说明和实现对不上。
+# ---------------------------------------------------------------- 端口 / 主机覆盖（打包档）
+# 别人的 Ollama / ComfyUI 可能不在默认端口、也不在这台机器上：
+# settings.json 里写 ollama_port / comfyui_port 改端口，写 ollama_host / comfyui_host 改主机。
+# 两处都同时影响「环境检测」「卡片探活」「界面地址」和「控制台自己发的请求」。
 # 自用档没有 settings.json，这段完全不生效。
+SERVICE_HOST = "127.0.0.1"
+
 try:
     import profile as _profile
 
     for _service in SERVICES:
-        _custom = _profile.get(f"{_service['key']}_port")
-        if _custom:
-            _service["port"] = int(_custom)
-            _service["ui"] = f"http://127.0.0.1:{_service['port']}"
+        _custom_port = _profile.get(f"{_service['key']}_port")
+        if _custom_port:
+            _service["port"] = int(_custom_port)
+        _custom_host = str(_profile.get(f"{_service['key']}_host") or "").strip()
+        _service["host"] = _custom_host or SERVICE_HOST
+        if _custom_port or _service["host"] != SERVICE_HOST:
+            _service["ui"] = f"http://{_service['host']}:{_service['port']}"
 except (ImportError, TypeError, ValueError):
     pass
 
@@ -211,6 +217,59 @@ if _override:
         raise SystemExit(f"CONSOLE_SERVICES_JSON 不是合法 JSON: {exc}") from exc
 
 SERVICE_BY_KEY = {s["key"]: s for s in SERVICES}
+
+
+# ---------------------------------------------------------------- 自定义服务
+# settings.json 里可以加任意本地/局域网服务，它们会作为卡片出现：
+#   "services": [{"name": "我的工作台", "url": "http://127.0.0.1:8642"}]
+# 这样「AI 工作台」「VCClient」这类自用程序，在别人的机器上也能换成他们自己的东西。
+def _custom_services(items) -> list[dict]:
+    from urllib.parse import urlparse
+
+    out: list[dict] = []
+    for index, item in enumerate(items if isinstance(items, list) else []):
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        url = str(item.get("url") or "").strip()
+        if not name or not url:
+            continue
+        parsed = urlparse(url if "://" in url else f"http://{url}")
+        host = parsed.hostname or SERVICE_HOST
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        out.append({
+            "key": f"custom-{index + 1}",
+            "name": name,
+            "role": str(item.get("role") or "自定义服务"),
+            "port": int(port),
+            "host": host,
+            "health": "/",
+            "ui": parsed.geturl(),
+            "web_ui": True,
+            "detail": None,
+            "accent": str(item.get("accent") or "#94a3b8"),
+            "note": str(item.get("note") or "settings.json 里的自定义服务"),
+            "models": [],
+            "start": None,
+            "custom": True,
+        })
+    return out
+
+
+try:
+    import profile as _profile_services
+
+    SERVICES.extend(_custom_services(_profile_services.get("services")))
+    SERVICE_BY_KEY = {s["key"]: s for s in SERVICES}
+except (ImportError, TypeError, ValueError):
+    pass
+
+# 控制台自己发请求时用的地址：必须和卡片上显示的一致（原来写死 11434/8188，
+# settings.json 改了端口只影响卡片，聊天和生图还走老端口 —— 2026-12-06 修）
+OLLAMA_PORT = int((SERVICE_BY_KEY.get("ollama") or {}).get("port") or OLLAMA_PORT)
+OLLAMA_HOST = str((SERVICE_BY_KEY.get("ollama") or {}).get("host") or SERVICE_HOST)
+COMFY_PORT = int((SERVICE_BY_KEY.get("comfyui") or {}).get("port") or 8188)
+COMFY_HOST = str((SERVICE_BY_KEY.get("comfyui") or {}).get("host") or SERVICE_HOST)
 
 
 

@@ -62,6 +62,7 @@ const els = {
   setupSave: document.getElementById("setup-save"),
   setupRedetect: document.getElementById("setup-redetect"),
   setupOpen: document.getElementById("setup-open"),
+  addService: document.getElementById("add-service"),
   folderDialog: document.getElementById("folder-dialog"),
   folderRoots: document.getElementById("folder-roots"),
   folderPath: document.getElementById("folder-path"),
@@ -290,10 +291,24 @@ function ensureCard(service) {
   card.querySelector(".card__name").textContent = service.name;
   card.querySelector(".card__role").textContent = service.role || "";
 
-  card.addEventListener("click", () => openLoadDialog(card.dataset.key));
+  card.addEventListener("click", () => {
+    const current = serviceMap.get(card.dataset.key);
+    // 不能"加载"的卡片（打包档的 ComfyUI/AstrBot、远程服务、自定义服务）
+    // 点一下就开界面，不弹那个注定失败的对话框
+    if (current && current.loadable === false) {
+      openStage(card.dataset.key);
+      return;
+    }
+    openLoadDialog(card.dataset.key);
+  });
   card.addEventListener("keydown", (event) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
+      const current = serviceMap.get(card.dataset.key);
+      if (current && current.loadable === false) {
+        openStage(card.dataset.key);
+        return;
+      }
       openLoadDialog(card.dataset.key);
     }
   });
@@ -323,7 +338,9 @@ function updateCard(card, service) {
   card.dataset.status = service.status;
   card.dataset.busy = card.dataset.key === pendingTarget?.key ? "1" : "0";
   card.style.setProperty("--accent", service.accent || "#2dd4bf");
-  card.setAttribute("aria-label", `加载 ${service.name}`);
+  card.setAttribute("aria-label", service.loadable === false
+    ? `打开 ${service.name} 界面`
+    : `加载 ${service.name}`);
 
   const stateText = card.dataset.busy === "1"
     ? "加载中"
@@ -357,12 +374,16 @@ function updateCard(card, service) {
   }
 
   const unload = card.querySelector(".card__unload");
+  unload.hidden = service.unloadable === false;
   unload.disabled = actionBusy;
   unload.dataset.empty = usage.vram_bytes ? "0" : "1";
 
   const latency = service.latency_ms == null ? "" : ` · ${service.latency_ms}ms`;
   card.title = [
-    `:${service.port}${latency}`,
+    (service.host && service.host !== "127.0.0.1"
+      ? `${service.host}:${service.port}`
+      : `:${service.port}`) + latency,
+    service.loadable === false ? "点击直接打开界面" : "",
     service.note,
     (usage.models || []).map((m) => `${m.name} ${(m.size_vram / 1024 ** 3).toFixed(1)}G`).join(" / "),
   ].filter(Boolean).join(" · ");
@@ -2952,6 +2973,7 @@ if (els.botModelVerify) els.botModelVerify.addEventListener("click", verifyBotMo
 if (els.botModelsWarm) els.botModelsWarm.addEventListener("click", warmAllModels);
 if (els.botModelsUnload) els.botModelsUnload.addEventListener("click", unloadAllModels);
 els.setupOpen?.addEventListener("click", openSetup);
+els.addService?.addEventListener("click", openAddService);
 els.setupRedetect?.addEventListener("click", openSetup);
 els.setupSave?.addEventListener("click", saveSetup);
 els.folderChoose?.addEventListener("click", () => {
@@ -3387,6 +3409,75 @@ async function openOllamaDialog() {
   }
 }
 
+/* ------------------------------------------------------------ 自定义服务 */
+let customServices = [];
+
+function openAddService() {
+  els.dlgTitle.textContent = "添加自定义服务";
+  els.dlgNote.textContent =
+    "填名字和地址就行：任意本地或局域网服务都能变成一张卡片（自己写的 agent、LM Studio、另一台机器的 ComfyUI）。"
+    + "保存后刷新页面出现卡片。";
+  els.dlgBody.innerHTML = `
+    <div class="svc-form">
+      <label>名称<input id="svc-name" type="text" maxlength="24" placeholder="例如：我的 agent"></label>
+      <label>地址<input id="svc-url" type="text" placeholder="http://127.0.0.1:8642"></label>
+      <button class="btn btn--sm" id="svc-save" type="button">保存并刷新</button>
+    </div>
+    <p class="svc-sub">已经添加的：</p>
+    <div id="svc-list"></div>`;
+
+  const list = els.dlgBody.querySelector("#svc-list");
+  if (!customServices.length) {
+    list.innerHTML = '<p class="svc-empty">（还没有）</p>';
+  }
+  for (const service of customServices) {
+    const row = document.createElement("div");
+    row.className = "svc-row";
+    const label = document.createElement("span");
+    label.textContent = service.name;
+    const code = document.createElement("code");
+    code.textContent = service.ui || "";
+    const del = document.createElement("button");
+    del.className = "btn btn--sm btn--danger";
+    del.type = "button";
+    del.textContent = "删除";
+    del.addEventListener("click", () => removeCustomService(service.name));
+    row.append(label, code, del);
+    list.append(row);
+  }
+
+  els.dlgBody.querySelector("#svc-save").addEventListener("click", saveCustomService);
+  if (!els.dialog.open) els.dialog.showModal();
+}
+
+async function saveCustomService() {
+  const name = (els.dlgBody.querySelector("#svc-name").value || "").trim();
+  const url = (els.dlgBody.querySelector("#svc-url").value || "").trim();
+  const pending = toast("正在保存…", "info", true);
+  try {
+    const result = await postJson("/api/services/custom", { name, url });
+    toast(result.message || (result.ok ? "已保存" : "保存失败"), result.ok ? "ok" : "error");
+    if (result.ok) setTimeout(() => location.reload(), 700);
+  } catch (error) {
+    toast(`保存失败：${error.message}`, "error");
+  } finally {
+    pending.remove();
+  }
+}
+
+async function removeCustomService(name) {
+  const pending = toast("正在删除…", "info", true);
+  try {
+    const result = await postJson("/api/services/custom/delete", { name });
+    toast(result.message || (result.ok ? "已删除" : "删除失败"), result.ok ? "ok" : "error");
+    if (result.ok) setTimeout(() => location.reload(), 700);
+  } catch (error) {
+    toast(`删除失败：${error.message}`, "error");
+  } finally {
+    pending.remove();
+  }
+}
+
 /* ------------------------------------------------------------ 圆环 */
 function updateRing(kind, ratio, warn, danger) {
   const ring = document.querySelector(`.ring[data-ring="${kind}"]`);
@@ -3410,6 +3501,7 @@ function render(data) {
     visible = services.filter((service) => !SELF_ONLY_SERVICES.has(service.key));
   }
 
+  customServices = services.filter((service) => service.custom);
   for (const service of services) {
     serviceMap.set(service.key, service);
     if (portable && SELF_ONLY_SERVICES.has(service.key)) continue;
@@ -3877,6 +3969,7 @@ initTheme();
 syncArtSize();
 syncArtScroll();
 startLoop();
+
 
 
 

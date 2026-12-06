@@ -71,23 +71,24 @@ QUIET = False
 
 
 # ---------------------------------------------------------------- 探活
-def _tcp_alive(port: int, timeout: float) -> bool:
+def _tcp_alive(port: int, timeout: float, host: str = "127.0.0.1") -> bool:
     """端口在监听 = 服务在跑（进程名不可靠，见交接说明第 2 节）。"""
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.settimeout(timeout)
     try:
-        return sock.connect_ex(("127.0.0.1", port)) == 0
+        return sock.connect_ex((host, port)) == 0
     except OSError:
         return False
     finally:
         sock.close()
 
 
-def _http_get(port: int, path: str, timeout: float) -> tuple[int, bytes]:
-    conn = HTTPConnection("127.0.0.1", port, timeout=timeout)
+def _http_get(port: int, path: str, timeout: float,
+              host: str = "127.0.0.1") -> tuple[int, bytes]:
+    conn = HTTPConnection(host, port, timeout=timeout)
     try:
         conn.request("GET", path or "/", headers={
-            "Host": f"127.0.0.1:{port}",
+            "Host": f"{host}:{port}",
             "User-Agent": f"local-ai-console/{config.CONSOLE_VERSION}",
             "Accept": "*/*",
             "Connection": "close",
@@ -110,14 +111,14 @@ def _gib(size: float | int | None) -> float:
     return round((size or 0) / 1024 ** 3, 1)
 
 
-def _detail_ollama(port: int) -> str | None:
-    status, body = _http_get(port, "/api/tags", config.DETAIL_TIMEOUT)
+def _detail_ollama(port: int, host: str = "127.0.0.1") -> str | None:
+    status, body = _http_get(port, "/api/tags", config.DETAIL_TIMEOUT, host)
     if status != 200:
         return None
     models = _json_body(body).get("models") or []
     parts = [f"{len(models)} 个模型已安装"] if models else ["无模型"]
 
-    status, body = _http_get(port, "/api/ps", config.DETAIL_TIMEOUT)
+    status, body = _http_get(port, "/api/ps", config.DETAIL_TIMEOUT, host)
     if status == 200:
         loaded = _json_body(body).get("models") or []
         if loaded:
@@ -130,8 +131,8 @@ def _detail_ollama(port: int) -> str | None:
     return " · ".join(parts)
 
 
-def _detail_comfyui(port: int) -> str | None:
-    status, body = _http_get(port, "/system_stats", config.DETAIL_TIMEOUT)
+def _detail_comfyui(port: int, host: str = "127.0.0.1") -> str | None:
+    status, body = _http_get(port, "/system_stats", config.DETAIL_TIMEOUT, host)
     if status != 200:
         return None
     devices = _json_body(body).get("devices") or []
@@ -214,24 +215,29 @@ def ollama_models_payload() -> dict:
     return {"ok": True, "models": models, "count": len(models)}
 
 
-def _port_up(port: int, listening: dict[int, int] | None = None) -> bool:
+def _port_up(port: int, listening: dict[int, int] | None = None,
+             host: str = "127.0.0.1") -> bool:
     """端口是否在监听。
 
     优先查「一次取到的本机监听表」（0.2 ms）；查不到才退回 TCP 连接，
     并且给 0.12 s 的短超时 —— 实测连一个没人监听的端口，Windows 要等
     357 ms 才返回，5 个服务里 3 个离线就是 1 秒多，这是 /api/status
     原来 1.57 秒的主因（2026-12-06 实测）。
-    退回连接只可能命中「IPv6 独占比特」这种少见情况，短超时够用。
+
+    监听表只对「本机」有效：host 不是 loopback 时直接走 TCP 连接。
     """
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        return _tcp_alive(port, config.CONNECT_TIMEOUT, host)
     if listening is not None:
         if port in listening:
             return True
-        return _tcp_alive(port, 0.12)
-    return _tcp_alive(port, config.CONNECT_TIMEOUT)
+        return _tcp_alive(port, 0.12, host)
+    return _tcp_alive(port, config.CONNECT_TIMEOUT, host)
 
 
 def probe_service(service: dict, listening: dict[int, int] | None = None) -> dict:
     port = int(service["port"])
+    host = str(service.get("host") or config.SERVICE_HOST)
     started = time.perf_counter()
 
     base = {
@@ -239,14 +245,16 @@ def probe_service(service: dict, listening: dict[int, int] | None = None) -> dic
         "name": service["name"],
         "role": service.get("role"),
         "port": port,
-        "ui": service.get("ui") or f"http://127.0.0.1:{port}",
+        "host": host,
+        "ui": service.get("ui") or f"http://{host}:{port}",
         "web_ui": service.get("web_ui", True),
         "note": service.get("note"),
         "accent": service.get("accent"),
         "health": service.get("health"),
+        "custom": bool(service.get("custom")),
     }
 
-    if not _port_up(port, listening):
+    if not _port_up(port, listening, host):
         base.update(status=STATUS_OFFLINE, latency_ms=None, detail="端口未监听")
         return base
 
@@ -255,7 +263,7 @@ def probe_service(service: dict, listening: dict[int, int] | None = None) -> dic
     health_path = service.get("health")
     if health_path:
         try:
-            code, _body = _http_get(port, health_path, config.HTTP_TIMEOUT)
+            code, _body = _http_get(port, health_path, config.HTTP_TIMEOUT, host)
             if 200 <= code < 400:
                 detail = "接口正常"
             else:
@@ -269,7 +277,7 @@ def probe_service(service: dict, listening: dict[int, int] | None = None) -> dic
     collector = DETAIL_COLLECTORS.get(service.get("detail") or "")
     if status == STATUS_ONLINE and collector:
         try:
-            extra = collector(port)
+            extra = collector(port, host)
             if extra:
                 detail = extra
         except (OSError, HTTPException, ValueError):
@@ -295,6 +303,89 @@ def probe_all(listening: dict[int, int] | None = None) -> list[dict]:
         return list(pool.map(lambda svc: probe_service(svc, listening), config.SERVICES))
 
 
+def _is_local(service: dict) -> bool:
+    return str(service.get("host") or "127.0.0.1") in ("127.0.0.1", "localhost", "::1")
+
+
+def _custom_items() -> list[dict]:
+    items = profile.get("services")
+    if not isinstance(items, list):
+        return []
+    return [item for item in items if isinstance(item, dict)]
+
+
+def _refresh_custom_services() -> None:
+    """把 settings 里的自定义服务重新挂进服务表（增删即时生效，不用重启进程）。
+
+    只重建 custom 那部分，内置服务原样保留；服务表是原地改的，
+    probe_all() 每次都读 config.SERVICES，所以下一个 /api/status 就能看到。
+    """
+    builtin = [s for s in config.SERVICES if not s.get("custom")]
+    config.SERVICES[:] = builtin + config._custom_services(profile.get("services"))
+    config.SERVICE_BY_KEY = {s["key"]: s for s in config.SERVICES}
+
+
+def _save_custom_service(payload: dict) -> dict:
+    """把用户填的名字 + 地址写进 settings.json 的 services 数组。
+
+    写完之后不热改 config（服务表在导入期就固化了），前端刷新页面即可看到新卡片。
+    """
+    name = str(payload.get("name") or "").strip()
+    url = str(payload.get("url") or "").strip()
+    if not name or not url:
+        return {"ok": False, "message": "名称和地址都要填"}
+    if len(name) > 24:
+        return {"ok": False, "message": "名称最多 24 个字"}
+    parsed = urlparse(url if "://" in url else f"http://{url}")
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return {"ok": False, "message": "地址写成 http://主机:端口 的形式，例如 http://127.0.0.1:8642"}
+    items = [item for item in _custom_items() if str(item.get("name")) != name]
+    items.append({"name": name, "url": parsed.geturl()})
+    try:
+        profile.set_value("services", items)
+        _refresh_custom_services()
+    except OSError as exc:
+        return {"ok": False, "message": f"写 settings.json 失败：{exc}"}
+    return {"ok": True, "message": f"已保存「{name}」，刷新页面后出现", "count": len(items)}
+
+
+def _delete_custom_service(payload: dict) -> dict:
+    name = str(payload.get("name") or "").strip()
+    items = [item for item in _custom_items() if str(item.get("name")) != name]
+    try:
+        profile.set_value("services", items or None)
+        _refresh_custom_services()
+    except OSError as exc:
+        return {"ok": False, "message": f"写 settings.json 失败：{exc}"}
+    return {"ok": True, "message": f"已删除「{name}」，刷新页面后生效", "count": len(items)}
+
+
+def _can_load(service: dict) -> bool:
+    """这张卡片点下去能不能"加载"。
+
+    - Ollama 的 load = 把模型压进显存（HTTP），本机和远程都成立；
+    - 其它服务的 load = 拉起进程：打包档不替别人启动（profile 铁律），
+      远程机器上的进程更管不到 —— 这两种情况下让前端直接开界面，别弹一个注定失败的框。
+
+    注意：这里的 service 是探活结果，不含 start 定义，要去 config 里查原始定义。
+    """
+    key = service.get("key")
+    if key == "ollama":
+        return True
+    if not _is_local(service):
+        return False
+    definition = config.SERVICE_BY_KEY.get(key) or {}
+    return bool(definition.get("start")) and not profile.IS_PORTABLE
+
+
+def _can_unload(service: dict) -> bool:
+    """能不能"卸载"：远程只有 Ollama 的 /api/generate(keep_alive=0) 是有效操作。"""
+    key = service.get("key")
+    if _is_local(service):
+        return True
+    return key == "ollama"
+
+
 def status_payload() -> dict:
     listening = ports.listeners()
     services = probe_all(listening)
@@ -318,8 +409,8 @@ def status_payload() -> dict:
             service, vram_map, loaded_models,
             pid=listening.get(int(service["port"])),
         )
-        service["loadable"] = True
-        service["unloadable"] = True
+        service["loadable"] = _can_load(service)
+        service["unloadable"] = _can_unload(service)
 
     return {
         "ts": time.time(),
@@ -490,7 +581,11 @@ class ConsoleHandler(BaseHTTPRequestHandler):
 
         try:
             parts = [part for part in path.strip("/").split("/") if part]
-            if len(parts) == 4 and parts[:2] == ["api", "service"] \
+            if path == "/api/services/custom":
+                self._json(_save_custom_service(payload))
+            elif path == "/api/services/custom/delete":
+                self._json(_delete_custom_service(payload))
+            elif len(parts) == 4 and parts[:2] == ["api", "service"] \
                     and parts[3] in ("load", "unload"):
                 key, action = parts[2], parts[3]
                 handler = actions.load_service if action == "load" else actions.unload_service
@@ -686,6 +781,12 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+
+
+
+
 
 
 

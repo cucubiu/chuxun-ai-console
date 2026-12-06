@@ -15,10 +15,14 @@ import time
 import urllib.error
 import urllib.request
 
+import actions
+import config
 import imagegen
 
-OLLAMA = "http://127.0.0.1:11434"
-DEFAULT_MODEL = "qwen3.5:9b"
+OLLAMA = f"http://{config.OLLAMA_HOST}:{config.OLLAMA_PORT}"
+def _default_model() -> str:
+    """没指定模型时用哪个：本机第一个能聊的（不再写死 9B，那个模型早删了）。"""
+    return actions.pick_model()
 MAX_FILES = 6
 MAX_TEXT_CHARS = 20000
 MAX_IMAGE_CHARS = 14_000_000  # base64 约 10MB
@@ -136,7 +140,7 @@ def start_stream(model: str, messages: list[dict]) -> dict:
         "state": "running",
         "text": "",
         "message": "",
-        "model": model or DEFAULT_MODEL,
+        "model": model or _default_model(),
         "started": time.time(),
         "elapsed": 0,
         "user_content": user_content,
@@ -178,7 +182,7 @@ def chat(model: str, messages: list[dict]) -> dict:
     if imagegen.comfy_alive(2):
         imagegen.comfy_free()
 
-    payload = {"model": model or DEFAULT_MODEL, "messages": formatted,
+    payload = {"model": model or _default_model(), "messages": formatted,
                "stream": False, "options": {"temperature": 0.7}}
     started = time.time()
     try:
@@ -204,3 +208,5 @@ def chat(model: str, messages: list[dict]) -> dict:
         return {"ok": False, "message": "模型没有输出"}
     return {"ok": True, "reply": reply, "model": data.get("model") or payload["model"],
             "elapsed": round(time.time() - started, 1)}
+
+

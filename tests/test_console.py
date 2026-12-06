@@ -70,6 +70,14 @@ threading.Thread(target=_STUB.serve_forever, daemon=True).start()
 _CLOSED_PORT = 1
 os.environ["CONSOLE_SERVICES_JSON"] = json.dumps([
     {
+        # 让 config.OLLAMA_PORT 指向桩服务：这样"选默认模型"读的是桩的 /api/tags，
+        # 不会去碰这台机器真实的 11434
+        "key": "ollama", "name": "Ollama", "role": "模型底座", "port": _STUB_PORT,
+        "health": "/api/tags", "ui": f"http://127.0.0.1:{_STUB_PORT}",
+        "web_ui": False, "detail": None, "accent": "#000", "note": "桩",
+        "models": [], "start": None,
+    },
+    {
         "key": "stub", "name": "Stub", "role": "测试", "port": _STUB_PORT,
         "health": "/health", "ui": f"http://127.0.0.1:{_STUB_PORT}",
         "web_ui": False, "detail": None, "accent": "#000", "note": "桩",
@@ -94,6 +102,7 @@ os.environ["CONSOLE_SETTINGS"] = str(_SETTINGS)
 os.environ["CONSOLE_STATE_DIR"] = _TMP
 
 import actions  # noqa: E402
+import config  # noqa: E402
 import console_server  # noqa: E402
 import envcheck  # noqa: E402
 import imagegen  # noqa: E402
@@ -177,6 +186,63 @@ class TestPortableRules(unittest.TestCase):
         """打包档不许把自用模型名当成默认值（陌生机器上必然失败）。"""
         self.assertNotEqual(actions._pick_default_model(), "gemma4:long")
 
+    def test_default_model_comes_from_stub_tags(self) -> None:
+        """打包档应当拿到 /api/tags 里第一个非 embedding 模型。"""
+        self.assertEqual(actions._pick_default_model(), "stub:7b")
+
+    def test_vision_hint_prefers_vision_named_model(self) -> None:
+        self.assertEqual(actions.pick_model(("vision", "vl", "llava")), "stub:7b")
+
+
+class TestLoadable(unittest.TestCase):
+    """卡片点下去到底该"加载"还是直接"打开界面"。"""
+
+    def _by_key(self, payload: dict, key: str) -> dict:
+        return next(s for s in payload["services"] if s["key"] == key)
+
+    def test_flags(self) -> None:
+        payload = console_server.status_payload()
+        self.assertFalse(self._by_key(payload, "stub")["loadable"])         # 无 start → 点卡片直接开界面
+        self.assertFalse(self._by_key(payload, "startable")["loadable"])    # 打包档不许拉起进程
+        self.assertTrue(self._by_key(payload, "startable")["unloadable"])
+
+    def test_remote_service_cannot_be_loaded_or_unloaded(self) -> None:
+        remote = {"key": "custom-9", "host": "192.168.1.9", "port": 8642, "start": None}
+        self.assertFalse(console_server._can_load(remote))
+        self.assertFalse(console_server._can_unload(remote))
+        remote_ollama = {"key": "ollama", "host": "192.168.1.9", "port": 11434}
+        self.assertTrue(console_server._can_load(remote_ollama))
+        self.assertTrue(console_server._can_unload(remote_ollama))
+
+
+class TestCustomServices(unittest.TestCase):
+    def test_parse_url_into_service_entry(self) -> None:
+        items = config._custom_services([
+            {"name": "我的 agent", "url": "http://192.168.1.9:8642"},
+            {"name": "坏条目"},
+            "不是对象",
+        ])
+        self.assertEqual(len(items), 1)
+        entry = items[0]
+        self.assertEqual(entry["host"], "192.168.1.9")
+        self.assertEqual(entry["port"], 8642)
+        self.assertTrue(entry["custom"])
+        self.assertEqual(entry["ui"], "http://192.168.1.9:8642")
+
+    def test_save_and_delete_roundtrip(self) -> None:
+        saved = console_server._save_custom_service({"name": "演示用", "url": "127.0.0.1:9999"})
+        self.assertTrue(saved["ok"])
+        data = json.loads(_SETTINGS.read_text(encoding="utf-8"))
+        self.assertEqual(data["services"][0]["url"], "http://127.0.0.1:9999")
+        removed = console_server._delete_custom_service({"name": "演示用"})
+        self.assertTrue(removed["ok"])
+        data = json.loads(_SETTINGS.read_text(encoding="utf-8"))
+        self.assertNotIn("services", data)
+
+    def test_rejects_bad_input(self) -> None:
+        self.assertFalse(console_server._save_custom_service({"name": "", "url": "http://x"})["ok"])
+        self.assertFalse(console_server._save_custom_service({"name": "x", "url": "ftp://x"})["ok"])
+
 
 class TestGallery(unittest.TestCase):
     def test_pagination_and_order(self) -> None:
@@ -201,3 +267,6 @@ class TestGallery(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+
