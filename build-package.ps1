@@ -134,7 +134,7 @@ if ($Profile -eq "portable") {
 
 # ---------------------------------------------------------------- 4) 说明书 + 停止入口 + 体积
 $readme = @"
-本地 AI 控制台 v0.5.1 · 绿色包
+本地 AI 控制台 v0.5.2 · 绿色包
 ================================
 
 怎么用
@@ -250,5 +250,6 @@ Write-Host ""
 Write-Host "验证命令（不要用 Get-NetTCPConnection，权限不足时会整条失败）："
 Write-Host '  $c = New-Object System.Net.Sockets.TcpClient; $c.Connect("127.0.0.1",9000); $c.Close()'
 Write-Host '  Invoke-WebRequest http://127.0.0.1:9000/api/health -UseBasicParsing'
+
 
 

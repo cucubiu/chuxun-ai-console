@@ -20,7 +20,7 @@ from pathlib import Path
 CONSOLE_HOST = "127.0.0.1"
 CONSOLE_PORT = 9000
 CONSOLE_NAME = "本地 AI 控制台"
-CONSOLE_VERSION = "0.5.1"
+CONSOLE_VERSION = "0.5.2"
 
 # 打包（PyInstaller）后源码被打进 exe，__file__ 不再指向项目目录：
 # 此时前端静态文件在 sys._MEIPASS/web（--add-data "web;web" 的落点）。
@@ -327,6 +327,7 @@ OLLAMA_PORT = int((SERVICE_BY_KEY.get("ollama") or {}).get("port") or OLLAMA_POR
 OLLAMA_HOST = str((SERVICE_BY_KEY.get("ollama") or {}).get("host") or SERVICE_HOST)
 COMFY_PORT = int((SERVICE_BY_KEY.get("comfyui") or {}).get("port") or 8188)
 COMFY_HOST = str((SERVICE_BY_KEY.get("comfyui") or {}).get("host") or SERVICE_HOST)
+
 
 
 
