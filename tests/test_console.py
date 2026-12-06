@@ -1,0 +1,203 @@
+# -*- coding: utf-8 -*-
+"""控制台的最小测试集（只用标准库 unittest）。
+
+设计要点：
+- 用 `CONSOLE_SERVICES_JSON` 把探活目标指到桩服务上（config.py 里早就留了这个口子，
+  注释写着「自动测试时用」，一直没有测试用过它）。
+- 用 `CONSOLE_PROFILE=portable` + 临时 `CONSOLE_SETTINGS` / `CONSOLE_STATE_DIR`，
+  模拟「陌生人的机器」，避免读到本机自用的路径与模型名。
+- 环境变量必须在 import 业务模块之前设好：config / profile 在导入期就固化档位。
+
+跑法：`python -m unittest discover -s tests -v`（仓库根目录）
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+_TMP = tempfile.mkdtemp(prefix="console-test-")
+_SETTINGS = Path(_TMP) / "settings.json"
+_SETTINGS.write_text(json.dumps({"comfyui_output": str(Path(_TMP) / "output")},
+                                ensure_ascii=False), encoding="utf-8")
+(Path(_TMP) / "output").mkdir(parents=True, exist_ok=True)
+
+
+class _StubHandler(BaseHTTPRequestHandler):
+    """最小桩：/api/tags 回两个模型，/health 回 200，其它 404。"""
+
+    def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler 的命名
+        if self.path == "/api/tags":
+            body = json.dumps({"models": [
+                {"name": "stub:7b", "size": 4 * 1024 ** 3},
+                {"name": "bge-m3:latest", "size": 1024 ** 3},
+            ]}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path == "/health":
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"ok")
+            return
+        self.send_response(404)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def log_message(self, *_args) -> None:  # 静音
+        pass
+
+
+_STUB = ThreadingHTTPServer(("127.0.0.1", 0), _StubHandler)
+_STUB_PORT = _STUB.server_address[1]
+threading.Thread(target=_STUB.serve_forever, daemon=True).start()
+
+# 一个在线（桩）、一个离线（关闭的端口），外加一个「打包档不许启动」的服务
+_CLOSED_PORT = 1
+os.environ["CONSOLE_SERVICES_JSON"] = json.dumps([
+    {
+        "key": "stub", "name": "Stub", "role": "测试", "port": _STUB_PORT,
+        "health": "/health", "ui": f"http://127.0.0.1:{_STUB_PORT}",
+        "web_ui": False, "detail": None, "accent": "#000", "note": "桩",
+        "models": [], "start": None,
+    },
+    {
+        "key": "dead", "name": "Dead", "role": "测试", "port": _CLOSED_PORT,
+        "health": "/", "ui": f"http://127.0.0.1:{_CLOSED_PORT}",
+        "web_ui": True, "detail": None, "accent": "#000", "note": "离线",
+        "models": [], "start": None,
+    },
+    {
+        "key": "startable", "name": "Startable", "role": "测试", "port": 39271,
+        "health": "/", "ui": "http://127.0.0.1:39271",
+        "web_ui": True, "detail": None, "accent": "#000", "note": "可启动",
+        "models": ["stub:7b"],
+        "start": {"kind": "exe", "path": "C:\\nope\\nope.exe", "cwd": "C:\\nope", "wait": 0},
+    },
+])
+os.environ["CONSOLE_PROFILE"] = "portable"
+os.environ["CONSOLE_SETTINGS"] = str(_SETTINGS)
+os.environ["CONSOLE_STATE_DIR"] = _TMP
+
+import actions  # noqa: E402
+import console_server  # noqa: E402
+import envcheck  # noqa: E402
+import imagegen  # noqa: E402
+import ports  # noqa: E402
+import profile  # noqa: E402
+
+
+class TestProfile(unittest.TestCase):
+    def test_portable_marker(self) -> None:
+        self.assertEqual(profile.NAME, "portable")
+        self.assertTrue(profile.IS_PORTABLE)
+
+    def test_settings_path_and_value(self) -> None:
+        self.assertEqual(str(profile.settings_path()), str(_SETTINGS))
+        self.assertTrue(str(profile.get("comfyui_output")).endswith("output"))
+
+
+class TestProbe(unittest.TestCase):
+    def test_status_payload_mixes_up_and_down(self) -> None:
+        payload = console_server.status_payload()
+        states = {s["key"]: s["status"] for s in payload["services"]}
+        self.assertEqual(states["stub"], console_server.STATUS_ONLINE)
+        self.assertEqual(states["dead"], console_server.STATUS_OFFLINE)
+
+    def test_health_detail_reaches_payload(self) -> None:
+        payload = console_server.status_payload()
+        stub = next(s for s in payload["services"] if s["key"] == "stub")
+        self.assertEqual(stub["detail"].split(" · ")[-1], "接口正常")
+
+    def test_status_payload_is_fast(self) -> None:
+        """离线端口不该把整页拖慢（曾经 1.57 秒，靠监听表复用降到 ~0.2 秒）。"""
+        import time
+        console_server.status_payload()          # 预热
+        started = time.perf_counter()
+        console_server.status_payload()
+        cost = time.perf_counter() - started
+        self.assertLess(cost, 0.6, f"status_payload 用了 {cost * 1000:.0f} ms")
+
+
+class TestPorts(unittest.TestCase):
+    def test_listeners_reports_stub_and_skips_closed(self) -> None:
+        table = ports.listeners()
+        self.assertEqual(table.get(_STUB_PORT), os.getpid())
+        self.assertNotIn(_CLOSED_PORT, table)
+
+
+class TestUsageFit(unittest.TestCase):
+    def test_gpu_partial_and_cpu_states(self) -> None:
+        loaded = [
+            {"name": "a:7b", "size": 8 * 1024 ** 3, "size_vram": 8 * 1024 ** 3,
+             "context_length": 32768},
+            {"name": "b:7b", "size": 8 * 1024 ** 3, "size_vram": 2 * 1024 ** 3},
+            {"name": "c:7b", "size": 4 * 1024 ** 3, "size_vram": 0},
+        ]
+        # service_usage 只根据 key/models/port 决定归因，给一个 ollama 形状即可
+        service = {"key": "ollama", "port": 1, "models": []}
+        usage = actions.service_usage(service, {}, loaded, pid=1234)
+        states = {m["name"]: m["state"] for m in usage["models"]}
+        self.assertEqual(states["a:7b"], "gpu")
+        self.assertEqual(states["b:7b"], "partial")
+        self.assertEqual(states["c:7b"], "cpu")
+        by_name = {m["name"]: m for m in usage["models"]}
+        self.assertAlmostEqual(by_name["b:7b"]["gpu_ratio"], 0.25, places=2)
+        self.assertEqual(by_name["a:7b"]["size"], 8 * 1024 ** 3)
+
+
+class TestPortableRules(unittest.TestCase):
+    def test_portable_refuses_to_start_services(self) -> None:
+        result = actions.load_service("startable")
+        self.assertFalse(result["ok"])
+        self.assertIn("打包版", result["message"])
+
+    def test_env_report_skips_self_only_components(self) -> None:
+        report = envcheck.report()
+        keys = {item["key"] for item in report["items"]}
+        self.assertNotIn("workbench", keys)
+        self.assertNotIn("vcclient", keys)
+        self.assertEqual(report["summary"]["total"], len(report["items"]))
+
+    def test_default_model_never_hardcodes_gemma(self) -> None:
+        """打包档不许把自用模型名当成默认值（陌生机器上必然失败）。"""
+        self.assertNotEqual(actions._pick_default_model(), "gemma4:long")
+
+
+class TestGallery(unittest.TestCase):
+    def test_pagination_and_order(self) -> None:
+        out = Path(profile.get("comfyui_output"))
+        for index in range(5):
+            (out / f"img{index}.png").write_bytes(b"x")
+        first = imagegen.gallery(2, 0)
+        second = imagegen.gallery(2, 2)
+        self.assertEqual(len(first), 2)
+        self.assertEqual(len(second), 2)
+        names = [Path(item["name"]).stem for item in first + second]
+        self.assertEqual(len(set(names)), 4)
+
+    def test_limit_is_not_silently_capped_at_60(self) -> None:
+        out = Path(profile.get("comfyui_output"))
+        for index in range(5, 70):
+            (out / f"img{index}.png").write_bytes(b"x")
+        on_disk = len(list(out.glob("*.png")))
+        self.assertGreater(on_disk, 60)
+        self.assertEqual(len(imagegen.gallery(2000, 0)), on_disk)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

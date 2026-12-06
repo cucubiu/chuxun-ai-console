@@ -15,3 +15,6 @@ tauri/node_modules/
 tauri/src-tauri/target/
 tauri/src-tauri/resources/
 tauri/src-tauri/gen/
+
+# 本地批量处理的产物目录
+_local_batch/

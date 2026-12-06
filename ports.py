@@ -89,6 +89,19 @@ def _listeners() -> list[tuple[int, int]]:
     return out
 
 
+def listeners() -> dict[int, int]:
+    """{端口: pid} —— 一次取整张 IPv4 监听表。
+
+    比「逐个端口 connect 一下」快两个数量级：本机连一个没人监听的端口，
+    Windows 要等到超时才返回（实测 357 ms/个），而取表 0.2 ms。
+    控制台只探本机服务，所以这张表就是权威判据。
+    """
+    table: dict[int, int] = {}
+    for listen_port, pid in _listeners():
+        table[listen_port] = pid
+    return table
+
+
 def owner_pid(port: int) -> int | None:
     for listen_port, pid in _listeners():
         if listen_port == port:

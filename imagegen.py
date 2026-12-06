@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 import urllib.error
@@ -206,6 +207,13 @@ def _wf_zimage(unet: str, clip: str, vae: str, prompt: str, w: int, h: int, seed
         "8": {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": ["29", 0]}},
         "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": "console-zimage", "images": ["8", 0]}},
     }
+    # ROCm 上 fp32 VAE 单次卷积过长会触发 TDR（驱动重置）；分块解码避开长 kernel。
+    # 设 COMFY_TILED_VAE=0 可退回整图解码。
+    if os.environ.get("COMFY_TILED_VAE", "1") != "0":
+        wf["8"] = {"class_type": "VAEDecodeTiled", "inputs": {
+            "samples": ["3", 0], "vae": ["29", 0],
+            "tile_size": 512, "overlap": 64,
+            "temporal_size": 64, "temporal_overlap": 8}}
     out_w, out_h = w, h
     if hires:
         out_w, out_h = _hires_dims(w, h, scale)
@@ -497,14 +505,14 @@ def status(job_id: str) -> dict:
     return {"ok": True, "job": public(job)}
 
 
-def gallery(limit: int = 12) -> list[dict]:
+def gallery(limit: int = 12, offset: int = 0) -> list[dict]:
     try:
         files = [p for p in output_dir().iterdir() if p.suffix.lower() in (".png", ".jpg", ".webp")]
     except OSError:
         return []
     files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
     out = []
-    for path in files[:limit]:
+    for path in files[max(0, offset):max(0, offset) + limit]:
         stat = path.stat()
         out.append({
             "name": path.name,

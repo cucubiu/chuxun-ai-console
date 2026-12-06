@@ -26,11 +26,36 @@ param(
 
 $ErrorActionPreference = "Stop"
 $Root = $PSScriptRoot
-$Py = "C:\Users\chuxun\AppData\Local\Programs\Python\Python312\python.exe"
 $Vendor = Join-Path $Root ".packenv\vendor"
 $Name = "本地AI控制台"
 
-if (-not (Test-Path $Py)) { throw "找不到 Python 解释器：$Py" }
+# ---------------------------------------------------------------- 0) 找 Python
+# 顺序：CONSOLE_PYTHON → 本机固定路径 → PATH 上的 python / python3。
+# GitHub Actions 上不存在 C:\Users\chuxun，必须能回落到 setup-python 装的那个，
+# 否则脚本第 33 行直接 throw，整个 job 11 秒就红（2026-12-06 实测）。
+$PyCandidates = @()
+if ($env:CONSOLE_PYTHON) { $PyCandidates += $env:CONSOLE_PYTHON }
+$PyCandidates += "C:\Users\chuxun\AppData\Local\Programs\Python\Python312\python.exe"
+foreach ($cand in @("python", "python3")) {
+    $cmd = Get-Command $cand -CommandType Application -ErrorAction SilentlyContinue
+    if ($cmd) { $PyCandidates += $cmd.Source }
+}
+$Py = $null
+$pyVer = ""
+foreach ($cand in $PyCandidates) {
+    if (-not (Test-Path $cand)) { continue }
+    $v = & $cand -c "import sys;print('%d.%d.%d' % sys.version_info[:3])" 2>$null
+    if ($LASTEXITCODE -eq 0 -and $v) { $Py = $cand; $pyVer = "$v"; break }
+}
+if (-not $Py) {
+    throw "找不到可用的 Python（试过：$($PyCandidates -join ' / ')）。装 3.12，或用 CONSOLE_PYTHON 指向解释器。"
+}
+Write-Host "[0/4] Python $pyVer -> $Py"
+
+# 5.1 没有 utf8BOM 这个 -Encoding 值；统一走 .NET，5.1 / 7 行为一致
+function Write-Utf8Bom([string]$Path, [string]$Text) {
+    [System.IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding $true))
+}
 
 # ---------------------------------------------------------------- 1) 依赖
 if ($NoDeps -or (Test-Path (Join-Path $Vendor "PyInstaller"))) {
@@ -55,15 +80,21 @@ if (Test-Path $ico) {
 Write-Host "[3/4] PyInstaller --onedir -> $OutDir"
 
 # 正在运行的实例会锁住 _internal\*.dll：PyInstaller 删不掉 dist 会 WinError 5。
-# 先请它自己停（--stop 按端口找 pid），停不掉再按进程名强制结束。
-$runningExe = Join-Path (Join-Path $OutDir $Name) "$Name.exe"
-if (Test-Path $runningExe) {
-    & $runningExe --stop *> $null
+# 先请它自己停（--stop 按端口找 pid），停不掉再强行结束 —— 但**只收拾这份产物**：
+# 别的 OutDir 里正在跑的实例（自用包）不能被牵连（2026-12-06 实测被误杀过一次）。
+$targetExe = Join-Path (Join-Path $OutDir $Name) "$Name.exe"
+if (Test-Path $targetExe) {
+    & $targetExe --stop *> $null
     Start-Sleep -Milliseconds 800
 }
-$still = Get-Process -Name $Name -ErrorAction SilentlyContinue
-if ($still) {
-    Write-Host "      还有实例在跑，强制结束：$($still.Id -join ', ')"
+$still = @()
+foreach ($p in @(Get-Process -Name $Name -ErrorAction SilentlyContinue)) {
+    $pPath = $null
+    try { $pPath = $p.Path } catch { }
+    if ($pPath -and $pPath.StartsWith($OutDir, [StringComparison]::OrdinalIgnoreCase)) { $still += $p }
+}
+if ($still.Count -gt 0) {
+    Write-Host "      还有实例在跑（本产物目录），强制结束：$($still.Id -join ', ')"
     $still | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 1
 }
@@ -98,12 +129,12 @@ if ($Profile -eq "portable") {
   "comfyui_port": 8188
 }
 "@
-    Set-Content -LiteralPath (Join-Path $target "settings.example.json") -Value $sample -Encoding utf8BOM
+    Write-Utf8Bom (Join-Path $target "settings.example.json") $sample
 }
 
 # ---------------------------------------------------------------- 4) 说明书 + 停止入口 + 体积
 $readme = @"
-本地 AI 控制台 v0.4.0 · 绿色包
+本地 AI 控制台 v0.5.0 · 绿色包
 ================================
 
 怎么用
@@ -170,7 +201,7 @@ if ($Profile -eq "portable") {
 }
 
 $readmePath = Join-Path $target "使用说明.txt"
-Set-Content -LiteralPath $readmePath -Value $readme -Encoding utf8BOM
+Write-Utf8Bom $readmePath $readme
 
 # 停止入口：bat 内容保持纯 ASCII（cmd 处理 UTF-8 中文会丢参数，见交接文档），
 # 用 %~dp0*.exe 找到旁边的可执行文件，不写死中文文件名。
@@ -219,3 +250,4 @@ Write-Host ""
 Write-Host "验证命令（不要用 Get-NetTCPConnection，权限不足时会整条失败）："
 Write-Host '  $c = New-Object System.Net.Sockets.TcpClient; $c.Connect("127.0.0.1",9000); $c.Close()'
 Write-Host '  Invoke-WebRequest http://127.0.0.1:9000/api/health -UseBasicParsing'
+

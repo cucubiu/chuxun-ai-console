@@ -438,6 +438,54 @@ body {
   text-overflow: ellipsis;
 }
 
+/* 显存账：每个已加载模型一行，左边是「有多少百分比在 GPU」 */
+.card__fit {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin: 6px 0 0;
+  font-family: var(--mono);
+  font-size: 10.5px;
+}
+
+.card__fit[hidden] {
+  display: none;
+}
+
+.card__fit .fit {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px 1px 3px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.card__fit .fit i {
+  font-style: normal;
+  font-weight: 600;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.card__fit .fit--ok i {
+  color: var(--ok);
+  background: rgba(45, 212, 191, 0.14);
+}
+
+.card__fit .fit--warn i {
+  color: var(--warn);
+  background: rgba(251, 191, 36, 0.16);
+}
+
+.card__fit .fit--danger i {
+  color: var(--down);
+  background: rgba(239, 68, 68, 0.16);
+}
+
 .card__unload {
   flex: 0 0 auto;
   padding: 2px 9px;

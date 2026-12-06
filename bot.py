@@ -27,8 +27,20 @@ import ports
 import profile
 
 # 自用档的两个「模式」是预设，不是通用概念：别人的机器上没有这两个模型名。
-MODELS = {"9b": "qwen3.5:9b-bot", "4b": "qwen3.5:4b-bot"}
-LABELS = {"9b": "聊天模式 9B", "4b": "游戏模式 4B"}
+# 2026-11-22：9B 全线下线（连文件删掉），"9b" 这个档位改指 gemma4 12B。
+MODELS = {"9b": "gemma4:long", "4b": "qwen3.5:4b-bot"}
+LABELS = {"9b": "聊天模式 Gemma", "4b": "游戏模式 4B"}
+PLATFORM_LABELS = {
+    "qq_official": "QQ 官方机器人",
+    "aiocqhttp": "QQ 个人号",
+    "telegram": "Telegram",
+    "discord": "Discord",
+    "wecom": "企业微信",
+    "lark": "飞书",
+    "dingtalk": "钉钉",
+    "slack": "Slack",
+    "webchat": "网页聊天",
+}
 PERSONA = "你是玖零：温和、短句、先接情绪再给判断、不讨好也不硬顶。"
 SWITCHING: dict[str, float] = {}
 
@@ -118,6 +130,91 @@ def _missing_root() -> dict:
     }
 
 
+def platforms() -> list[dict]:
+    """AstrBot 里配置的「机器人」= 平台适配器（原生界面里加的那几个）。
+
+    注意：AstrBot 只有一条对话 provider，所有适配器共用同一个模型；
+    换模型是全局生效的，不是每个机器人一份。
+    """
+    try:
+        cfg = _read_cfg()
+    except (OSError, ValueError):
+        return []
+    out: list[dict] = []
+    for item in (cfg.get("platform") or []):
+        if not isinstance(item, dict):
+            continue
+        ptype = str(item.get("type") or "")
+        out.append({
+            "id": str(item.get("id") or ""),
+            "type": ptype,
+            "enable": bool(item.get("enable")),
+            "label": PLATFORM_LABELS.get(ptype, ptype),
+        })
+    return out
+
+
+def verify_model() -> dict:
+    """用 AstrBot 完全相同的链路（provider source 的 api_base + provider 的 model）
+    发一条极短请求，看应答里回显的模型名到底是什么。
+
+    配置里写的 ≠ 实际在答的；这个函数就是用来消掉这个不确定性的。
+    """
+    try:
+        cfg = _read_cfg()
+    except (OSError, ValueError) as exc:
+        return {"ok": False, "message": f"读 AstrBot 配置失败：{exc}"}
+    provider = _bot_provider(cfg)
+    if not provider:
+        return {"ok": False, "message": "配置里没有可用的对话 provider"}
+    model = provider.get("model") or ""
+    source = _source_of(cfg, provider)
+    base = str(source.get("api_base") or "").rstrip("/")
+    if not base:
+        return {"ok": False, "message": "这条 provider source 没有 api_base"}
+    url = base + "/chat/completions"
+    payload = {
+        "model": model,
+        "messages": [{"role": "user", "content": "只回一个字：好"}],
+        "max_tokens": 8,
+        "stream": False,
+    }
+    started = time.time()
+    try:
+        request = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=300) as response:
+            body = json.loads(response.read().decode("utf-8", "replace"))
+    except Exception as exc:  # noqa: BLE001 - 直接把错误回给用户看
+        return {"ok": False, "message": f"请求失败：{type(exc).__name__}: {exc}", "url": url}
+    seconds = round(time.time() - started, 1)
+    answered = body.get("model") or "（接口没回显模型名）"
+    content = ""
+    try:
+        content = (body.get("choices") or [{}])[0].get("message", {}).get("content") or ""
+    except Exception:
+        pass
+    same = (answered == model)
+    return {
+        "ok": True,
+        "configured": model,
+        "answered_by": answered,
+        "same": same,
+        "seconds": seconds,
+        "reply": content[:40],
+        "url": url,
+        "message": (
+            f"配置里是 {model}，实际应答的是 {answered}（{seconds}s）"
+            if same else
+            f"⚠️ 不一致：配置写 {model}，实际应答 {answered}（{seconds}s）"
+        ),
+    }
+
+
 def info() -> dict:
     if not root():
         return _missing_root()
@@ -167,6 +264,7 @@ def info() -> dict:
             "mode": mode,
             "label": label,
             "provider_id": provider.get("id"),
+            "platforms": platforms(),
             "cloud_provider": source_id[6:]
                 if cloud_mode and source_id.startswith("cloud-") else None,
             "provider": {
@@ -179,7 +277,9 @@ def info() -> dict:
             "loaded": bool(active) and not cloud_mode,
             "vram_bytes": active.get("size_vram", 0) if not cloud_mode else 0,
             "loaded_models": [
-                {"name": name, "vram_bytes": item.get("size_vram", 0)}
+                {"name": name,
+                 "vram_bytes": item.get("size_vram", 0),
+                 "context_length": item.get("context_length")}
                 for name, item in loaded.items()
             ],
             "log_path": log_path(),

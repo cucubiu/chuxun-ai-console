@@ -7,23 +7,68 @@ on:
     tags:
       - "v*"
 
+concurrency:
+  group: build-windows-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  test:
+    name: 单元测试
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 跑测试
+        shell: pwsh
+        run: python -m unittest discover -s tests -v
+
   portable:
     name: 绿色版 zip
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
+        id: py
         with:
           python-version: "3.12"
 
-      # 打包脚本自带「不经过 pip 的依赖安装」（packaging/install_wheels.py），
-      # 在 GitHub Actions 上一样能用；如果本步骤偶发网络失败，重跑一次即可。
-      - name: 构建（portable + zip）
+      # 排查用：一眼看清 runner 上的 PowerShell 版本和实际解释器路径。
+      # 2026-12-06 那次 11 秒失败，就是脚本里写死了 C:\Users\chuxun\...\python.exe。
+      - name: 环境自检
         shell: pwsh
         run: |
+          "PowerShell $($PSVersionTable.PSVersion)"
+          python -c "import sys; print(sys.executable, sys.version.split()[0])"
+
+      # .packenv 里是 PyInstaller 及其依赖（install_wheels.py 自己下载解包，不走 pip）
+      - name: 缓存打包依赖
+        uses: actions/cache@v4
+        with:
+          path: .packenv
+          key: packenv-${{ runner.os }}-${{ steps.py.outputs.python-version }}-${{ hashFiles('packaging/install_wheels.py') }}
+
+      - name: 构建（portable + zip）
+        shell: pwsh
+        env:
+          # 显式把 setup-python 的解释器交给脚本，不依赖 PATH 推断
+          CONSOLE_PYTHON: ${{ steps.py.outputs.python-path }}
+        run: |
           .\build-package.ps1 -Profile portable -OutDir "$env:RUNNER_TEMP\dist" -Zip
+
+      - name: 校验产物
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem "$env:RUNNER_TEMP\dist\*.zip"
+          if (-not $zip) { throw "没有产出 zip" }
+          "zip: $($zip.Name)  $([math]::Round($zip.Length/1MB,1)) MB"
+          $dir = Get-ChildItem "$env:RUNNER_TEMP\dist" -Directory | Select-Object -First 1
+          "profile.txt = " + (Get-Content (Join-Path $dir.FullName "profile.txt") -Raw).Trim()
+          "文件数 = " + (Get-ChildItem $dir.FullName -Recurse -File).Count
 
       - name: 上传产物
         uses: actions/upload-artifact@v4
@@ -31,6 +76,7 @@ jobs:
           name: chuxun-ai-console-portable
           path: ${{ runner.temp }}/dist/*.zip
           if-no-files-found: error
+          retention-days: 30
 
   # 可选：Tauri 安装包（需要 Rust 工具链，首次编译约 10~20 分钟）
   # 默认不跑；需要时把 if 改成 true，或在 workflow_dispatch 里单独触发
@@ -38,10 +84,12 @@ jobs:
     name: Tauri 安装包（可选）
     if: false
     runs-on: windows-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
+        id: py
         with:
           python-version: "3.12"
 
@@ -53,6 +101,8 @@ jobs:
 
       - name: 先出后端
         shell: pwsh
+        env:
+          CONSOLE_PYTHON: ${{ steps.py.outputs.python-path }}
         run: .\build-package.ps1 -Profile portable -OutDir "$env:RUNNER_TEMP\dist"
 
       - name: 同步后端到 Tauri 工程

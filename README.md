@@ -1,5 +1,10 @@
 # 初寻AI控制
 
+[![build-windows](https://github.com/cucubiu/chuxun-ai-console/actions/workflows/build-windows.yml/badge.svg)](https://github.com/cucubiu/chuxun-ai-console/actions/workflows/build-windows.yml)
+![version](https://img.shields.io/badge/version-0.5.0-2dd4bf)
+![platform](https://img.shields.io/badge/Windows-10%2F11-0078d4)
+![license](https://img.shields.io/badge/license-个人非商业-8b5cf6)
+
 > ## ⚠️ 首次运行必读
 >
 > **本软件没有购买商业代码签名证书。**
@@ -18,6 +23,20 @@
 > 所以 A 卡 / N 卡 / 核显都能用，各跑各的环境。
 
 ![总览](docs/screenshots/01-overview-light.png)
+
+---
+
+## 它解决的三个具体问题
+
+大多数"本地 AI"用户卡住的不是模型，而是**不知道显存去哪了**。
+
+| 问题 | 没有它的时候 | 有了它 |
+|---|---|---|
+| 模型放得下吗 | `ollama ps` 报 23 GB、任务管理器报另一套，都不准 | 每个已加载模型一条"GPU 占比"胶囊：`100%` = 全在显存，`37%` = 63% 的层被挤到内存（速度掉一个数量级） |
+| 谁在偷偷占显存 | 关掉界面后 `llama-server.exe` 还活着，白占 4.7 GB | 卸载模型时顺带清理滞留 runner；「游戏模式」一次腾空（实测 14.82 → 1.70 GiB） |
+| 面板本身卡 | 首页每次刷新要 1.57 秒（逐个端口探测超时） | 改成一次取本机监听表，**0.18 秒**，每 3 秒轮询也不吃 CPU |
+
+> 版本 0.5.0 起，这三件事都有自动化测试守着：`python -m unittest discover -s tests`
 
 ---
 

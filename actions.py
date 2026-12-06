@@ -90,21 +90,37 @@ def ollama_models(port: int | None = None) -> list[dict]:
         return []
 
 
-def ollama_warm(model: str, port: int | None = None) -> dict:
-    """空 prompt + keep_alive：把模型压进显存，不产生任何推理输出。"""
+def ollama_warm(model: str, port: int | None = None, num_ctx: int | None = None) -> dict:
+    """空 prompt + keep_alive：把模型压进显存，不产生任何推理输出。
+
+    num_ctx 必须和真正使用它的服务一致，否则 Ollama 会先按默认上下文装载，
+    第一句话再按新值重装一遍（白等一次加载）。"""
     port = port or config.OLLAMA_PORT
     started = time.time()
-    try:
-        code, _ = _request(port, "/api/generate", "POST", {
-            "model": model,
-            "prompt": "",
-            "stream": False,
-            "keep_alive": config.OLLAMA_KEEP_ALIVE,
-        }, timeout=config.OLLAMA_LOAD_TIMEOUT)
-    except (OSError, urllib.error.URLError) as exc:
-        return {"ok": False, "message": f"加载 {model} 失败：{exc}"}
+    body = {
+        "model": model,
+        "prompt": "",
+        "stream": False,
+        "keep_alive": config.OLLAMA_KEEP_ALIVE,
+    }
+    if num_ctx:
+        body["options"] = {"num_ctx": num_ctx}
+    code = None
+    last_error = None
+    # 实测偶发 500（模型正被别的进程加载时），重试一次基本都能过
+    for attempt in range(2):
+        try:
+            code, _ = _request(port, "/api/generate", "POST", body,
+                               timeout=config.OLLAMA_LOAD_TIMEOUT)
+            if code == 200:
+                break
+            last_error = f"Ollama 返回 HTTP {code}"
+        except (OSError, urllib.error.URLError) as exc:
+            last_error = str(exc)
+        if attempt == 0:
+            time.sleep(3)
     if code != 200:
-        return {"ok": False, "message": f"Ollama 返回 HTTP {code}"}
+        return {"ok": False, "message": f"加载 {model} 失败：{last_error}"}
     seconds = round(time.time() - started, 1)
     loaded = next((m for m in ollama_models(port) if m.get("name") == model), None)
     size = round((loaded or {}).get("size_vram", 0) / 1024 ** 3, 1)
@@ -112,6 +128,36 @@ def ollama_warm(model: str, port: int | None = None) -> dict:
         "ok": True,
         "message": f"{model} 已进显存（{size}G，{seconds}s，保活 {config.OLLAMA_KEEP_ALIVE}）",
     }
+
+
+def _kill_orphan_runners() -> int:
+    """清理「Ollama 已经不认识、但还活着占显存」的 runner 进程。
+
+    实测过：keep_alive=0 之后 /api/ps 已经空了，llama-server.exe 却还占着 4.7GB。
+    只在 ps 为空时才动手，避免误杀正在推理的进程。
+    """
+    try:
+        _status, raw = _request(config.OLLAMA_PORT, "/api/ps", "GET", timeout=5)
+        payload = json.loads(raw.decode("utf-8"))
+        if payload.get("models"):
+            return 0
+    except (OSError, ValueError, urllib.error.URLError):
+        return 0
+    killed = 0
+    for image in ("llama-server.exe", "ollama_llama_server.exe"):
+        try:
+            subprocess.run(
+                ["taskkill", "/IM", image, "/F"],
+                capture_output=True,
+                timeout=20,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            killed += 1
+        except (OSError, subprocess.SubprocessError):
+            continue
+    if killed:
+        time.sleep(0.6)
+    return killed
 
 
 def ollama_unload(models: list[str], port: int | None = None) -> dict:
@@ -128,9 +174,13 @@ def ollama_unload(models: list[str], port: int | None = None) -> dict:
             released.append(name)
         except (OSError, urllib.error.URLError):
             continue
+    # 卸完之后收一下滞留的 runner（它会白占几个 G，而且 /api/ps 看不到）
+    orphans = _kill_orphan_runners()
     if not released:
-        return {"ok": True, "message": "Ollama 里没有可卸载的模型"}
-    return {"ok": True, "message": f"已卸载 {len(released)} 个模型：{'、'.join(released)}"}
+        return {"ok": True, "message": "Ollama 里没有可卸载的模型"
+                + (f"，已清理 {orphans} 个滞留进程" if orphans else "")}
+    tail = f"，并清理了 {orphans} 个滞留进程" if orphans else ""
+    return {"ok": True, "message": f"已卸载 {len(released)} 个模型：{'、'.join(released)}{tail}"}
 
 
 # ---------------------------------------------------------------- ComfyUI
@@ -258,6 +308,25 @@ def _start_if_down(service: dict) -> dict:
 
 
 # ---------------------------------------------------------------- 对外入口
+def _pick_default_model() -> str:
+    """点 Ollama 卡片时该预热哪个模型。
+
+    自用档：config 里写死的那个（本机固定用它）。
+    打包档：**不能写死**——别人的机器上没有 gemma4:long，点一下就是"加载失败"。
+    改为：settings.json 的 default_model > /api/tags 里第一个非 embedding 模型。
+    返回空串表示这台机器一个对话模型都没有（调用方要给可读的提示）。
+    """
+    configured = str(profile.get("default_model") or "").strip()
+    if configured:
+        return configured
+    if not profile.IS_PORTABLE:
+        return config.OLLAMA_DEFAULT_MODEL
+    names = [str(m.get("name") or "") for m in ollama_models()]
+    chat = [n for n in names
+            if n and not any(h in n.lower() for h in ("embed", "bge-", "e5-"))]
+    return chat[0] if chat else ""
+
+
 def load_service(key: str) -> dict:
     service = config.SERVICE_BY_KEY.get(key)
     if not service:
@@ -272,13 +341,19 @@ def load_service(key: str) -> dict:
         _comfy_free_vram()
 
     if key == "ollama":
-        return ollama_warm(config.OLLAMA_DEFAULT_MODEL)
+        model = _pick_default_model()
+        if not model:
+            return {"ok": False,
+                    "message": "这台机器上还没有对话模型。先 `ollama pull qwen2.5:7b` 之类拉一个，"
+                               "或在 settings.json 里用 default_model 指定"}
+        return ollama_warm(model, num_ctx=int(profile.get("default_num_ctx") or 0) or None)
 
     if key in ("workbench", "astrbot"):
         model = (service.get("models") or [None])[0]
         started = _start_if_down(service)
         if model:
-            warmed = ollama_warm(model)
+            warm_ctx = config.WORKBENCH_NUM_CTX if key == "workbench" else None
+            warmed = ollama_warm(model, num_ctx=warm_ctx)
             if warmed.get("ok"):
                 warmed["message"] = f"{started['message']}；{warmed['message']}"
                 return warmed
@@ -369,30 +444,79 @@ def unload_many(keys: list[str]) -> list[dict]:
     return results
 
 
+def game_mode() -> dict:
+    """游戏模式：一次把会抢显存的东西全停掉，只留控制台。
+
+    - Ollama：卸载所有驻留模型（含 QQ 机器人正在用的 9B）
+    - ComfyUI：连进程一起关（只 /free 会残留 ~2.2G 上下文）
+    - 工作台：卸掉它占的模型
+
+    留着的：控制台本身（几乎不占显存）、QQ 机器人进程（下次有人说话会自己重载模型）。
+    """
+    results = unload_many(["ollama", "comfyui", "workbench"])
+    messages = [str(r.get("message", "")) for r in results if r.get("message")]
+    ok = all(bool(r.get("ok")) for r in results)
+    return {
+        "ok": ok,
+        "message": "；".join(messages) if messages else "显存本来就是空的",
+        "results": results,
+    }
+
+
 # ---------------------------------------------------------------- 用量归因
+# service_usage 的「pid 未提供」哨兵：None 是合法值（= 查过了，没人监听）
+_PID_UNKNOWN = object()
+
+
+def _model_fit(item: dict) -> dict:
+    """把一个 /api/ps 条目变成「显存账」：它到底有多少在 GPU 上。
+
+    Ollama 的 size 是模型总大小，size_vram 是真正进了显存的部分，差额就是
+    被挤到 CPU/内存里的层。比值 < 1 时生成速度会掉一个数量级，
+    所以这里给出三态而不是只报一个数字。
+    """
+    size = int(item.get("size") or 0)
+    vram = int(item.get("size_vram") or 0)
+    ratio = (vram / size) if size else 0.0
+    state = "gpu" if ratio >= 0.99 else ("partial" if vram > 0 else "cpu")
+    return {
+        "name": item.get("name"),
+        "size": size,
+        "size_vram": vram,
+        "gpu_ratio": round(ratio, 3),
+        "state": state,
+        "context_length": item.get("context_length"),
+    }
+
+
 def service_usage(service: dict, vram_map: dict[int, int],
-                  loaded_models: list[dict]) -> dict:
+                  loaded_models: list[dict], pid=_PID_UNKNOWN) -> dict:
     """一个服务现在占了多少显存/内存。
 
     显存 = 它自己的进程 + 它认领的 Ollama 模型（模型归谁由 config 里的 models 决定）
     内存 = 它监听端口的那个进程的工作集（Ollama 额外算上 llama-server）
+
+    pid 由调用方（status_payload）从监听表里带进来；不带的时候才自己查端口 ——
+    「连一个没监听的端口」在 Windows 上要 357 ms，5 个服务加起来就是 1 秒多。
     """
     key = service["key"]
     port = int(service["port"])
-    pid = ports.owner_pid(port) if _port_open(port) else None
+    if pid is _PID_UNKNOWN:
+        pid = ports.owner_pid(port) if _port_open(port) else None
     pids = [pid] if pid else []
-    names = {m.get("name"): int(m.get("size_vram") or 0) for m in loaded_models}
+    by_name = {m.get("name"): m for m in loaded_models}
+    names = {n: int(m.get("size_vram") or 0) for n, m in by_name.items()}
 
     model_bytes = 0
     claimed: list[dict] = []
     if key == "ollama":
         model_bytes = sum(names.values())
-        claimed = [{"name": n, "size_vram": s} for n, s in names.items()]
+        claimed = [_model_fit(by_name[n]) for n in names]
     elif key in ("workbench", "astrbot"):
         for model in service.get("models") or []:
             if model in names:
                 model_bytes += names[model]
-                claimed.append({"name": model, "size_vram": names[model]})
+                claimed.append(_model_fit(by_name[model]))
 
     process_vram = sum(vram_map.get(p, 0) for p in pids)
     ram = sum(procs.working_set_bytes(p) or 0 for p in pids)

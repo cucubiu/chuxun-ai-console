@@ -24,6 +24,9 @@ STATUS_OK = "ok"
 STATUS_PARTIAL = "partial"
 STATUS_MISSING = "missing"
 
+# 本项目另外两套程序（工作台 / VCClient）：别人的机器上没有，打包档不计入体检
+SELF_ONLY_KEYS = frozenset({"workbench", "vcclient"})
+
 TIMEOUT = 1.2
 
 
@@ -61,8 +64,18 @@ def _item(key, name, role, status, detail, hint, port=None) -> dict:
 
 
 # ---------------------------------------------------------------- 各项检测
+def _service_port(key: str, fallback: int) -> int:
+    """服务端口：settings.json 优先，其次服务表，最后给个兜底常量。
+
+    服务表可能被 CONSOLE_SERVICES_JSON 整表替换（测试或自定义部署），
+    所以这里不能假设 key 一定存在（2026-12-06 修：原来直接下标会 KeyError）。
+    """
+    service = config.SERVICE_BY_KEY.get(key) or {}
+    return int(profile.get(f"{key}_port") or service.get("port") or fallback)
+
+
 def _check_ollama() -> dict:
-    port = int(profile.get("ollama_port") or config.OLLAMA_PORT)
+    port = _service_port("ollama", config.OLLAMA_PORT)
     if not _port_open(port):
         return _item("ollama", "Ollama", "模型底座", STATUS_MISSING,
                      f"端口 {port} 没有响应",
@@ -94,7 +107,7 @@ def _check_ollama() -> dict:
 
 
 def _check_comfyui() -> dict:
-    port = int(profile.get("comfyui_port") or config.SERVICE_BY_KEY["comfyui"]["port"])
+    port = _service_port("comfyui", 8188)
     if not _port_open(port):
         return _item("comfyui", "ComfyUI", "生图", STATUS_MISSING,
                      f"端口 {port} 没有响应",
@@ -130,7 +143,7 @@ def _check_comfyui() -> dict:
 
 
 def _check_astrbot() -> dict:
-    port = int(config.SERVICE_BY_KEY["astrbot"]["port"])
+    port = _service_port("astrbot", 6185)
     root = str(profile.get("astrbot_root") or ("" if profile.IS_PORTABLE else config.ASTRBOT_ROOT))
     if not root:
         return _item("astrbot", "AstrBot", "QQ 机器人", STATUS_MISSING,
@@ -153,7 +166,7 @@ def _check_astrbot() -> dict:
 
 
 def _check_workbench() -> dict:
-    port = int(config.SERVICE_BY_KEY["workbench"]["port"])
+    port = _service_port("workbench", 8642)
     if not _port_open(port):
         return _item("workbench", "AI 工作台", "聊天 + 干活", STATUS_MISSING,
                      f"端口 {port} 没有响应",
@@ -162,7 +175,7 @@ def _check_workbench() -> dict:
 
 
 def _check_vcclient() -> dict:
-    port = int(config.SERVICE_BY_KEY["vcclient"]["port"])
+    port = _service_port("vcclient", 18888)
     if not _port_open(port):
         return _item("vcclient", "VCClient", "实时变声", STATUS_MISSING,
                      f"端口 {port} 没有响应",
@@ -179,6 +192,11 @@ def report() -> dict:
         _check_workbench(),
         _check_vcclient(),
     ]
+    # 打包档不把「本项目的另两个自用程序」算进体检：
+    # 卡片已经在前端隐藏了，这里再把它们算进 ok/total 会让陌生人以为
+    # 装好 Ollama 也只有 2/5 就绪（2026-12-06 修）。
+    if profile.IS_PORTABLE:
+        items = [item for item in items if item["key"] not in SELF_ONLY_KEYS]
     ok = [item for item in items if item["status"] == STATUS_OK]
     missing = [item for item in items if item["status"] != STATUS_OK]
 
@@ -198,3 +216,4 @@ def report() -> dict:
         "notes": notes,
         "settings_path": str(profile.settings_path()),
     }
+

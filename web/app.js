@@ -7,7 +7,7 @@ const STATUS_TEXT = { online: "在线", degraded: "无响应", offline: "离线"
 const METER_HINTS = {
   vram: {
     ok: "还有余量，但仍只建议同时开一个吃显存的大件",
-    warn: "余量不多：生图前先卸 9B，变声前先关 ComfyUI",
+    warn: "余量不多：生图前先卸本地模型，变声前先关 ComfyUI",
     danger: "已经到红线：再开一个大件，AMD 驱动会重置（Display 4101）",
   },
   ram: {
@@ -28,6 +28,7 @@ const els = {
   ctxmenu: document.getElementById("ctxmenu"),
   stageTabs: document.getElementById("stage-tabs"),
   releaseVram: document.getElementById("release-vram"),
+  gameMode: document.getElementById("game-mode"),
   botTabs: document.getElementById("bot-tabs"),
   botPanel: document.getElementById("bot-panel"),
   botTitle: document.getElementById("bot-title"),
@@ -44,7 +45,14 @@ const els = {
   botModelRow: document.getElementById("bot-model-row"),
   botModelSelect: document.getElementById("bot-model-select"),
   botModelApply: document.getElementById("bot-model-apply"),
+  botModelVerify: document.getElementById("bot-model-verify"),
   botModelHint: document.getElementById("bot-model-hint"),
+  botModelList: document.getElementById("bot-model-list"),
+  botModelsWarm: document.getElementById("bot-models-warm"),
+  botModelsUnload: document.getElementById("bot-models-unload"),
+  botModelsHint: document.getElementById("bot-models-hint"),
+  botPlatformList: document.getElementById("bot-platform-list"),
+  botPlatformHint: document.getElementById("bot-platform-hint"),
   botRefresh: document.getElementById("bot-refresh"),
   botNative: document.getElementById("bot-native"),
   envBanner: document.getElementById("env-banner"),
@@ -272,6 +280,7 @@ function ensureCard(service) {
       </span>
     </div>
     <p class="card__detail"></p>
+    <p class="card__fit" hidden></p>
     <div class="card__foot">
       <span class="card__usage">显存 — · 内存 —</span>
       <button class="card__unload" type="button" title="卸载这个服务占用的显存">卸载</button>
@@ -324,6 +333,28 @@ function updateCard(card, service) {
   card.querySelector(".card__link").hidden = !hasWeb && service.key !== "ollama";
   card.querySelector(".card__usage").textContent =
     `显存 ${fmtShort(usage.vram_bytes)} · 内存 ${fmtShort(usage.ram_bytes)}`;
+
+  // 显存账：每个已加载模型到底在 GPU 还是在内存里。
+  // 这是本产品最该说清楚的一件事 —— Ollama 的 /api/ps 给了 size 与 size_vram，
+  // 比值低于 1 就说明有层被挤到 CPU 上，速度会掉一个数量级。
+  const fitBox = card.querySelector(".card__fit");
+  if (fitBox) {
+    const rows = (usage.models || []).filter((m) => m.size);
+    if (!rows.length) {
+      fitBox.hidden = true;
+      fitBox.textContent = "";
+    } else {
+      fitBox.hidden = false;
+      fitBox.innerHTML = rows.map((m) => {
+        const pct = Math.round((m.gpu_ratio || 0) * 100);
+        const tone = m.state === "gpu" ? "ok" : m.state === "partial" ? "warn" : "danger";
+        const gb = (m.size / 1024 ** 3).toFixed(1);
+        const where = m.state === "gpu" ? "全在 GPU" : m.state === "partial" ? "部分在 CPU" : "全在内存";
+        return `<span class="fit fit--${tone}" title="${escapeHtml(m.name)} · ${gb} GB · ${where}">`
+          + `<i>${pct}%</i>${escapeHtml(shortName(m.name))}</span>`;
+      }).join("");
+    }
+  }
 
   const unload = card.querySelector(".card__unload");
   unload.disabled = actionBusy;
@@ -771,6 +802,14 @@ function deleteChatSession(id) {
   renderChatSidebar();
 }
 
+/* 模型名去掉 :latest 和太长的组织前缀，卡片上放得下 */
+function shortName(name) {
+  let text = String(name || "").replace(/:latest$/, "");
+  const slash = text.lastIndexOf("/");
+  if (slash > 0) text = text.slice(slash + 1);
+  return text.length > 22 ? `${text.slice(0, 21)}…` : text;
+}
+
 function escapeHtml(text) {
   return String(text)
     .replace(/&/g, "&amp;")
@@ -882,7 +921,7 @@ function renderChat() {
   if (!messages.length) {
     const empty = document.createElement("div");
     empty.className = "chat__empty";
-    empty.textContent = "跟本地模型聊两句。\n第一次回复会加载 9B（约 30 秒），之后会快一些。";
+    empty.textContent = "跟本地模型聊两句。\n第一次回复会加载模型（约 20~30 秒），之后会快一些。";
     els.chatLog.append(empty);
     return;
   }
@@ -926,7 +965,7 @@ function selectedChatTarget() {
   const value = els.chatModel.value || "";
   const cloud = /^cloud:([^:]+):(.+)$/.exec(value);
   if (cloud) return { kind: "cloud", provider: cloud[1], model: cloud[2] };
-  return { kind: "ollama", model: value.replace(/^ollama:/, "") || "qwen3.5:9b" };
+  return { kind: "ollama", model: value.replace(/^ollama:/, "") || "gemma4:12b-it-qat" };
 }
 
 async function loadChatModels() {
@@ -971,14 +1010,14 @@ async function loadChatModels() {
   }
   if (!els.chatModel.options.length) {
     const option = document.createElement("option");
-    option.value = "ollama:qwen3.5:9b";
-    option.textContent = "qwen3.5:9b";
+    option.value = "ollama:gemma4:12b-it-qat";
+    option.textContent = "gemma4:12b-it-qat";
     els.chatModel.append(option);
   }
   const values = [...els.chatModel.options].map((option) => option.value);
   const preferred = values.includes(previous) ? previous
-    : (values.find((value) => value === "ollama:qwen3.5:9b")
-      || values.find((value) => value.startsWith("ollama:qwen3.5:9b"))
+    : (values.find((value) => value === "ollama:gemma4:12b-it-qat")
+      || values.find((value) => value.startsWith("ollama:gemma4"))
       || values[0]);
   els.chatModel.value = preferred;
 }
@@ -1367,6 +1406,189 @@ async function refreshBotModelOptions(current) {
     : "只改 provider 模型，不动其它配置";
 }
 
+// 本地模型清单：点方框 = 启动，再点一次 = 停用，两个方向都先弹确认。
+// 只在「模型集合发生变化」时才重绘，否则每次轮询都会把勾选状态冲掉（这是旧版的 bug）。
+let botModelSignature = "";
+let botLoadedSignature = "";
+const botModelChecked = new Set();
+
+function renderBotModelCatalog(models) {
+  const box = els.botModelList;
+  if (!box) return;
+  const signature = models.map((m) => `${m.name}:${m.size}`).join("|");
+  if (signature === botModelSignature) return;
+  botModelSignature = signature;
+  box.innerHTML = "";
+  if (!models.length) {
+    box.textContent = "没有读到本地模型";
+    return;
+  }
+  for (const m of models) {
+    const label = document.createElement("label");
+    label.style.cssText =
+      "display:flex;gap:6px;align-items:center;cursor:pointer;white-space:nowrap;overflow:hidden";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.value = m.name;
+    cb.checked = botModelChecked.has(m.name);
+    cb.addEventListener("change", () => onModelBoxChange(m.name, cb));
+    const text = document.createElement("span");
+    const gb = (m.size || 0) / 1024 ** 3;
+    text.textContent = `${m.name}（${gb.toFixed(1)}G）`;
+    text.title = `${m.name} · ${m.parameter_size || ""} · ${gb.toFixed(2)} GB`;
+    label.append(cb, text);
+    box.append(label);
+  }
+}
+
+async function loadBotModelCatalog() {
+  if (!els.botModelList) return;
+  try {
+    const response = await fetch("/api/ollama/models", { cache: "no-store" });
+    const payload = await response.json();
+    renderBotModelCatalog(payload.models || []);
+  } catch (error) {
+    els.botModelList.textContent = `读模型清单失败：${error.message}`;
+  }
+}
+
+function onModelBoxChange(name, box) {
+  if (!botModelChecked.has(name)) {
+    box.checked = false; // 先回退，等用户确认
+    askConfirm(`是否启动此模型（${name}）？\n会把它装进显存。`, async () => {
+      const pending = toast(`正在启动 ${name}…`, "info", true);
+      try {
+        const result = await postJson("/api/ollama/warm", { model: name });
+        if (result.ok) {
+          botModelChecked.add(name);
+          box.checked = true;
+        }
+        toast(result.message || (result.ok ? "已启动" : "启动失败"), result.ok ? "ok" : "error");
+      } catch (error) {
+        toast(`启动失败：${error.message}`, "error");
+      } finally {
+        pending.remove();
+        refresh();
+      }
+    });
+  } else {
+    box.checked = true; // 先保持勾着，等用户确认
+    askConfirm(`是否停用此模型（${name}）？\n会把它从显存里卸掉。`, async () => {
+      const pending = toast(`正在停用 ${name}…`, "info", true);
+      try {
+        const result = await postJson("/api/ollama/unload", { models: [name] });
+        if (result.ok) {
+          botModelChecked.delete(name);
+          box.checked = false;
+        }
+        toast(result.message || (result.ok ? "已停用" : "停用失败"), result.ok ? "ok" : "error");
+      } catch (error) {
+        toast(`停用失败：${error.message}`, "error");
+      } finally {
+        pending.remove();
+        refresh();
+      }
+    });
+  }
+}
+
+async function warmAllModels() {
+  askConfirm(
+    "一键启用全部模型？\n16G 显存放不下多个：会依次装进去，最后只有最后一个能留住。\n确定要这么干吗？",
+    async () => {
+      const boxes = [...(els.botModelList?.querySelectorAll("input[type=checkbox]") || [])];
+      const pending = toast("正在依次启动…", "info", true);
+      let last = "";
+      try {
+        for (const box of boxes) {
+          const result = await postJson("/api/ollama/warm", { model: box.value });
+          if (result.ok) {
+            last = box.value;
+            botModelChecked.add(box.value);
+            box.checked = true;
+          }
+        }
+        toast(last ? `已启动，最后驻留：${last}` : "没有可启动的模型", last ? "ok" : "error");
+      } catch (error) {
+        toast(`启动失败：${error.message}`, "error");
+      } finally {
+        pending.remove();
+        refresh();
+      }
+    },
+  );
+}
+
+async function unloadAllModels() {
+  askConfirm("一键卸载全部模型？\n会把显存里的本地模型全部卸掉（包括机器人正在用的）。", async () => {
+    const pending = toast("正在卸载全部…", "info", true);
+    try {
+      const result = await postJson("/api/unload", { keys: ["ollama"] });
+      const line = (result.results || []).map((item) => item.message).join("；");
+      toast(line || "已卸载", result.ok ? "ok" : "error");
+      botModelChecked.clear();
+      els.botModelList?.querySelectorAll("input[type=checkbox]").forEach((box) => {
+        box.checked = false;
+      });
+    } catch (error) {
+      toast(`卸载失败：${error.message}`, "error");
+    } finally {
+      pending.remove();
+      refresh();
+    }
+  });
+}
+
+// 原生界面里创建的机器人（平台适配器）。它们共用同一条 provider，所以模型是全局的。
+function renderBotPlatforms(platforms) {
+  const box = els.botPlatformList;
+  if (!box) return;
+  const list = Array.isArray(platforms) ? platforms : [];
+  if (els.botPlatformHint) {
+    els.botPlatformHint.textContent = list.length
+      ? `共 ${list.length} 个 · 都共用同一个对话模型`
+      : "原生界面里还没有机器人";
+  }
+  if (!list.length) {
+    box.textContent = "还没有机器人。去「原生界面」加一个平台适配器，这里会自动出现。";
+    return;
+  }
+  box.innerHTML = "";
+  for (const item of list) {
+    const row = document.createElement("div");
+    row.style.cssText = "display:flex;gap:8px;align-items:center";
+    const dot = document.createElement("span");
+    dot.textContent = item.enable ? "●" : "○";
+    dot.style.color = item.enable ? "var(--ok)" : "var(--dim)";
+    const name = document.createElement("span");
+    name.textContent = `${item.label || item.type}（${item.id}）`;
+    const state = document.createElement("span");
+    state.style.color = item.enable ? "var(--ok)" : "var(--dim)";
+    state.textContent = item.enable ? "已启用" : "已停用";
+    row.append(dot, name, state);
+    box.append(row);
+  }
+}
+
+async function verifyBotModel() {
+  if (!els.botModelVerify) return;
+  els.botModelVerify.disabled = true;
+  const pending = toast("正在用 AstrBot 的链路实测…（没加载的话会先装进显存）", "info", true);
+  try {
+    const result = await postJson("/api/bot/verify", {});
+    toast(result.message || "验证完成", result.ok && result.same ? "ok" : "error");
+    if (result.ok) {
+      showNotice(result.message);
+    }
+  } catch (error) {
+    toast(`验证失败：${error.message}`, "error");
+  } finally {
+    pending.remove();
+    els.botModelVerify.disabled = false;
+    refresh();
+  }
+}
+
 function switchBotModel() {
   if (botSwitching) return;
   const model = els.botModelSelect.value;
@@ -1458,10 +1680,29 @@ function renderBot(bot) {
     arrow("→"),
     node("Provider", bot.provider.api_base || "ollama-local", "OpenAI 兼容接口"),
     arrow("→"),
-    node("对话模型", bot.model, bot.loaded ? "已在显存" : "未加载"),
+    node("对话模型（配置）", bot.model, bot.loaded ? "已在显存" : "未加载"),
     arrow("+"),
     node("嵌入模型", bot.embedding || "bge-m3", "记忆 / 检索"),
   );
+
+  // 链路第二行：显存里真正在跑的是谁。配置 ≠ 实际是常态，这里直接摊开。
+  const loadedList = Array.isArray(bot.loaded_models) ? bot.loaded_models : [];
+  const liveText = loadedList.length
+    ? loadedList.map((m) => `${m.name}${m.context_length ? `（ctx ${m.context_length}）` : ""}`).join("、")
+    : "无（显存里没有模型）";
+  const configLoaded = loadedList.some((m) => m.name === bot.model);
+  const mismatch = loadedList.length > 0 && !configLoaded;
+  const live = document.createElement("p");
+  live.className = "bot__note";
+  if (mismatch) {
+    live.style.fontWeight = "600";
+    live.textContent =
+      `⚠️ 显存里实际在跑的是：${liveText} —— 和配置的 ${bot.model} 对不上。` +
+      "点「切换模型」改成一致，或者点方框把配置里那个启动起来。";
+  } else {
+    live.textContent = `显存实际：${liveText}`;
+  }
+  els.botChain.append(live);
 
   const note = document.createElement("p");
   note.className = "bot__note";
@@ -1947,16 +2188,30 @@ async function loadBot() {
     return;
   }
 
-  // 档位：自用档用「模式卡」，打包档换成「模型下拉」
+  // 本地模型清单（点方框启动 / 再点停用）+ 已检测到的机器人
+  // 勾选状态跟「显存里实际加载的」走，而不是跟点过的记录走
+  if (infoRes.ok && infoRes.bot) {
+    const liveNames = (infoRes.bot.loaded_models || []).map((m) => m.name).sort().join("|");
+    if (liveNames !== botLoadedSignature) {
+      botLoadedSignature = liveNames;
+      botModelChecked.clear();
+      (infoRes.bot.loaded_models || []).forEach((m) => botModelChecked.add(m.name));
+      botModelSignature = ""; // 强制重绘，让勾选对上显存
+    }
+    renderBotPlatforms(infoRes.bot.platforms);
+  }
+  loadBotModelCatalog();
+
+  // 模型下拉：自用档也要显示（原来只有打包档才给，自用档被模式卡挡住了）
   const portable = infoRes.profile === "portable";
   els.botModes.hidden = portable;
-  els.botModelRow.hidden = !portable;
+  els.botModelRow.hidden = false;
   // 云端是通用能力（打包档也保留）：只把「切回 9B/4B」这句自用文案换掉
   const cloudHint = document.getElementById("bot-cloud-hint");
   if (cloudHint) {
     cloudHint.textContent = portable
       ? "切到云端后 AstrBot 不再占本机显存（先在聊天面板的「☁ 云端」里加一个 provider）"
-      : "切到云端后 AstrBot 不再占本机显存；切回 9B/4B 会恢复本地源";
+      : "切到云端后 AstrBot 不再占本机显存；切回 Gemma / 4B 会恢复本地源";
   }
 
   if (portable) {
@@ -1995,7 +2250,7 @@ async function waitForBotReady({ needLoaded = true } = {}) {
 
 function switchBotMode(mode) {
   if (botSwitching) return;
-  const label = mode === "9b" ? "聊天模式 9B" : "游戏模式 4B";
+  const label = mode === "9b" ? "聊天模式 Gemma" : "游戏模式 4B";
   askConfirm(`切到「${label}」？\\n会重启 AstrBot、卸载当前模型，预计 60~90 秒（AstrBot 启动较慢）。`, async () => {
     botSwitching = true;
     botModeButtons(true);
@@ -2159,7 +2414,7 @@ async function attachActiveJob() {
 async function loadGalleryView() {
   els.galleryMasonry.innerHTML = '<p class="procs__empty">读取中…</p>';
   try {
-    const response = await fetch("/api/gallery?limit=60", { cache: "no-store" });
+    const response = await fetch("/api/gallery?limit=300", { cache: "no-store" });
     const data = await response.json();
     els.galleryMasonry.innerHTML = "";
     for (const item of data.images || []) {
@@ -2693,6 +2948,9 @@ els.botWarm.addEventListener("click", async () => {
 });
 els.botRefresh.addEventListener("click", loadBot);
 els.botModelApply.addEventListener("click", switchBotModel);
+if (els.botModelVerify) els.botModelVerify.addEventListener("click", verifyBotModel);
+if (els.botModelsWarm) els.botModelsWarm.addEventListener("click", warmAllModels);
+if (els.botModelsUnload) els.botModelsUnload.addEventListener("click", unloadAllModels);
 els.setupOpen?.addEventListener("click", openSetup);
 els.setupRedetect?.addEventListener("click", openSetup);
 els.setupSave?.addEventListener("click", saveSetup);
@@ -2898,6 +3156,24 @@ els.releaseVram.addEventListener("click", () => {
     showNotice("已释放显存");
     refresh();
   });
+});
+els.gameMode.addEventListener("click", () => {
+  askConfirm(
+    "进入游戏模式？\n会把所有本地模型从显存卸掉，并关闭 ComfyUI。\nQQ 机器人进程保留，下次有人说话会自动重新加载模型（约 30 秒）。",
+    async () => {
+      const pending = toast("正在腾显存…", "info", true);
+      try {
+        const result = await postJson("/api/game-mode", {});
+        toast(result.message || "已腾好", result.ok ? "ok" : "error");
+        showNotice("游戏模式：显存已腾空");
+      } catch (error) {
+        toast(`失败：${error.message}`, "error");
+      } finally {
+        pending.remove();
+        refresh();
+      }
+    },
+  );
 });
 els.genFree.addEventListener("click", async () => {
   const pending = toast("正在让 ComfyUI 释放显存…", "info", true);

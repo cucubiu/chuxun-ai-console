@@ -20,7 +20,7 @@ from pathlib import Path
 CONSOLE_HOST = "127.0.0.1"
 CONSOLE_PORT = 9000
 CONSOLE_NAME = "本地 AI 控制台"
-CONSOLE_VERSION = "0.4.0"
+CONSOLE_VERSION = "0.5.0"
 
 # 打包（PyInstaller）后源码被打进 exe，__file__ 不再指向项目目录：
 # 此时前端静态文件在 sys._MEIPASS/web（--add-data "web;web" 的落点）。
@@ -57,8 +57,16 @@ AI_PROCESS_NAMES = frozenset({
 
 # ---------------------------------------------------------------- 加载 / 卸载
 OLLAMA_PORT = 11434
-OLLAMA_DEFAULT_MODEL = "qwen3.5:9b"     # 点 Ollama 卡片时预热的模型
-OLLAMA_KEEP_ALIVE = "30m"
+OLLAMA_DEFAULT_MODEL = "gemma4:long"     # 点 Ollama 卡片时预热的模型（100K 上下文版）
+# 2026-11-21：30m 太长——停用机器人/关掉界面后模型还会占着显存半小时。
+# 改 10m：闲置十分钟自动释放；连续聊天时每次请求都会续期，不影响体验。
+OLLAMA_KEEP_ALIVE = "10m"
+# 工作台预加载时用的上下文：必须和工作台自己的 WB_CONTEXT 一致，
+# 否则 Ollama 会先按全局默认装载、再按请求值重装一次。
+# 2026-11-22 晚：工作台换成 gemma4:long（102400 上下文）。
+# gemma4 用 1024 token 滑窗注意力，实测 32K=7.47 / 100K=7.60 / 131K=7.25 GiB，
+# 上下文几乎不要钱。27B 反过来是线性涨（64KiB/token），100K 要 17GB 装不下。
+WORKBENCH_NUM_CTX = 102400
 OLLAMA_LOAD_TIMEOUT = 240               # 6.7GB 冷加载 + 编译，留足
 OLLAMA_UNLOAD_TIMEOUT = 30
 OLLAMA_PROCESS_NAMES = ("ollama.exe", "llama-server.exe", "ollama_llama_server.exe")
@@ -87,7 +95,7 @@ SERVICES: list[dict] = [
         "web_ui": False,
         "detail": "ollama",
         "accent": "#22d3ee",
-        "note": "qwen3.5:9b / 4b / bge-m3",
+        "note": "gemma4 12B / 27B / 4b / bge-m3",
         "models": [],            # 空 = 显示 Ollama 托管的全部模型
         "start": None,           # 常驻服务，不用拉进程
     },
@@ -105,10 +113,14 @@ SERVICES: list[dict] = [
         "models": [],
         "start": {"kind": "bat", "path": r"D:\AI\ComfyUI\comfyui-user.bat",
                   "cwd": r"D:\AI\ComfyUI", "wait": 5,
-                  # 用户环境的 %TEMP%\pkgver.txt 被某个进程锁死，ComfyUI 启动脚本
-                  # 写这个临时文件会整批退出 —— 给它一个私有 TEMP 目录绕开
+                  # 2026-12-02：改回 D:\AI\ComfyUI（patientx-cfz/comfyui-rocm 发行版，
+                  # ComfyUI 0.45.0 + AMD 官方 ROCm 10.1 + torch 2.14，gfx1030 原生）。
+                  # 实测：启动 48 秒、fp16 matmul 36.2 TFLOPS、Krea2 动漫 int8 出图正常。
+                  # 机智整合包 D:\chi\AI-work 保留，但不再由控制台拉起（节点多、启动慢）。
                   "env": {"TEMP": r"D:\AI\console\logs\tmp",
-                          "TMP": r"D:\AI\console\logs\tmp"},
+                          "TMP": r"D:\AI\console\logs\tmp",
+                          "HIP_VISIBLE_DEVICES": "0",
+                          "MIOPEN_FIND_MODE": "FAST"},
                   "log": r"D:\AI\console\logs\comfyui.log"},
     },
     {
@@ -121,15 +133,21 @@ SERVICES: list[dict] = [
         "web_ui": True,
         "detail": None,
         "accent": "#60a5fa",
-        "note": "9B + 20 个工具",
-        "models": ["qwen3.5:9b"],
+        "note": "Gemma 12B · 100K 上下文 + 20 个工具",
+        # models[0] 是点卡片时预热的模型；UI 下拉仍可自由切回 9B。
+        "models": ["gemma4:long", "qwen3.8-27b-heretic:iq3_xxs-vision"],
         "start": {
             "kind": "pythonw",
             "path": PYTHONW,
             "args": [r"D:\AI\agent\server.py"],
             "cwd": r"D:\AI\agent",
-            # 和工作台启动器一致：不弹 UI 窗口，上下文 32768 省显存
-            "env": {"WB_NO_UI": "1", "WB_CONTEXT": "32768"},
+            # 2026-11-20 用户要求：工作台上下文提到 100k（102400）。
+            # 100k 的 KV 约 3.2GB，加上 9B 权重 6.3GB ≈ 9.5GB，单开够用；
+            # 与生图模型同时开会撞 16GB，控制台生图前会自动卸本地模型。
+            # WB_COMPACT_AT：原来默认是上下文的 25%（32768×0.25=8192），
+            # 丢一篇长文进去立刻触发压缩、把正文摘没了。改成 88%（≈90K）。
+            "env": {"WB_NO_UI": "1", "WB_CONTEXT": "102400",
+                    "WB_COMPACT_RATIO": "0.88"},
             "wait": 4,
         },
     },
@@ -143,8 +161,8 @@ SERVICES: list[dict] = [
         "web_ui": True,
         "detail": None,
         "accent": "#f472b6",
-        "note": "聊天模式 9B / 游戏模式 4B",
-        "models": ["qwen3.5:9b-bot", "qwen3.5:4b-bot"],
+        "note": "聊天模式 Gemma / 游戏模式 4B",
+        "models": ["gemma4:long", "qwen3.5:4b-bot"],
         "start": {
             "kind": "pythonw",
             "path": ASTRBOT_ROOT + r"\.venv\Scripts\pythonw.exe",
@@ -193,5 +211,6 @@ if _override:
         raise SystemExit(f"CONSOLE_SERVICES_JSON 不是合法 JSON: {exc}") from exc
 
 SERVICE_BY_KEY = {s["key"]: s for s in SERVICES}
+
 
 

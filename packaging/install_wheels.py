@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import html
+import os
 import re
 import sys
 import urllib.request
@@ -25,7 +26,18 @@ if ROOT.name == "packaging":          # 放在 packaging/ 里时，根目录是�
 ENV_DIR = ROOT / ".packenv"
 VENDOR = ENV_DIR / "vendor"
 WHEELS = ENV_DIR / "wheels"
-MIRROR = "https://pypi.tuna.tsinghua.edu.cn/simple/"
+
+# 索引源：默认清华镜像（国内快），失败自动退回官方 PyPI（GitHub Actions 上更稳）。
+# 覆盖方式：CONSOLE_WHEEL_INDEX="https://a/simple/;https://b/simple/"
+DEFAULT_INDEXES = [
+    "https://pypi.tuna.tsinghua.edu.cn/simple/",
+    "https://pypi.org/simple/",
+]
+INDEXES = [
+    item.strip().rstrip("/") + "/"
+    for item in (os.environ.get("CONSOLE_WHEEL_INDEX") or "").split(";")
+    if item.strip()
+] or DEFAULT_INDEXES
 
 PACKAGES = [
     "pyinstaller",
@@ -37,13 +49,14 @@ PACKAGES = [
     "setuptools",
 ]
 
-# 本机是 CPython 3.12 / x64，只收这些 wheel 标签
+# 不再写死 cp312：按当前解释器生成标签，3.11/3.13 的 runner 也能用
+PY_TAG = "cp%d%d" % sys.version_info[:2]
 OK_TAGS = (
     "-py3-none-any.whl",
     "-py2.py3-none-any.whl",
     "-none-any.whl",
     "-py3-none-win_amd64.whl",
-    "-cp312-cp312-win_amd64.whl",
+    "-%s-%s-win_amd64.whl" % (PY_TAG, PY_TAG),
 )
 
 
@@ -89,17 +102,26 @@ def extract(wheel: Path, dest: Path) -> int:
 def main() -> int:
     VENDOR.mkdir(parents=True, exist_ok=True)
     WHEELS.mkdir(parents=True, exist_ok=True)
+    print(f"[env ] Python {sys.version.split()[0]}  tag={PY_TAG}  win_amd64")
+    print(f"[env ] index 顺序: {', '.join(INDEXES)}")
 
     for pkg in PACKAGES:
-        page_url = MIRROR + pkg + "/"
-        try:
-            page = get(page_url).decode("utf-8", "replace")
-        except Exception as exc:  # noqa: BLE001
-            print(f"[FAIL] {pkg}: 索引页取不到 {exc}")
-            return 1
-        url = pick_wheel(page, pkg, page_url)
+        url = None
+        errors = []
+        for base in INDEXES:
+            page_url = base + pkg + "/"
+            try:
+                page = get(page_url).decode("utf-8", "replace")
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"{base} 索引页取不到 {exc}")
+                continue
+            url = pick_wheel(page, pkg, page_url)
+            if url:
+                print(f"[src ] {pkg} <- {base}")
+                break
+            errors.append(f"{base} 没有适配 {PY_TAG}/win_amd64 的 wheel")
         if not url:
-            print(f"[FAIL] {pkg}: 索引里没有适配 cp312/win_amd64 的 wheel")
+            print(f"[FAIL] {pkg}: " + " | ".join(errors))
             return 1
         filename = html.unescape(url.split("/")[-1].split("#")[0])
         wheel = WHEELS / filename

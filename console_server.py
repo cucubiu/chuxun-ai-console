@@ -46,6 +46,7 @@ import imagegen
 import memory
 import procs
 import profile
+import ports
 import setup_wizard
 
 STARTED_AT = time.time()
@@ -213,7 +214,23 @@ def ollama_models_payload() -> dict:
     return {"ok": True, "models": models, "count": len(models)}
 
 
-def probe_service(service: dict) -> dict:
+def _port_up(port: int, listening: dict[int, int] | None = None) -> bool:
+    """端口是否在监听。
+
+    优先查「一次取到的本机监听表」（0.2 ms）；查不到才退回 TCP 连接，
+    并且给 0.12 s 的短超时 —— 实测连一个没人监听的端口，Windows 要等
+    357 ms 才返回，5 个服务里 3 个离线就是 1 秒多，这是 /api/status
+    原来 1.57 秒的主因（2026-12-06 实测）。
+    退回连接只可能命中「IPv6 独占比特」这种少见情况，短超时够用。
+    """
+    if listening is not None:
+        if port in listening:
+            return True
+        return _tcp_alive(port, 0.12)
+    return _tcp_alive(port, config.CONNECT_TIMEOUT)
+
+
+def probe_service(service: dict, listening: dict[int, int] | None = None) -> dict:
     port = int(service["port"])
     started = time.perf_counter()
 
@@ -229,7 +246,7 @@ def probe_service(service: dict) -> dict:
         "health": service.get("health"),
     }
 
-    if not _tcp_alive(port, config.CONNECT_TIMEOUT):
+    if not _port_up(port, listening):
         base.update(status=STATUS_OFFLINE, latency_ms=None, detail="端口未监听")
         return base
 
@@ -270,13 +287,17 @@ def probe_service(service: dict) -> dict:
     return base
 
 
-def probe_all() -> list[dict]:
+def probe_all(listening: dict[int, int] | None = None) -> list[dict]:
+    # 监听表只取一次，5 个服务共用（见 _port_up 的说明）
+    if listening is None:
+        listening = ports.listeners()
     with ThreadPoolExecutor(max_workers=config.PROBE_WORKERS) as pool:
-        return list(pool.map(probe_service, config.SERVICES))
+        return list(pool.map(lambda svc: probe_service(svc, listening), config.SERVICES))
 
 
 def status_payload() -> dict:
-    services = probe_all()
+    listening = ports.listeners()
+    services = probe_all(listening)
     summary = {
         STATUS_ONLINE: sum(1 for s in services if s["status"] == STATUS_ONLINE),
         STATUS_DEGRADED: sum(1 for s in services if s["status"] == STATUS_DEGRADED),
@@ -293,7 +314,10 @@ def status_payload() -> dict:
     )
     loaded_models = actions.ollama_models() if ollama_online else []
     for service in services:
-        service["usage"] = actions.service_usage(service, vram_map, loaded_models)
+        service["usage"] = actions.service_usage(
+            service, vram_map, loaded_models,
+            pid=listening.get(int(service["port"])),
+        )
         service["loadable"] = True
         service["unloadable"] = True
 
@@ -411,10 +435,14 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             elif path == "/api/gallery":
                 query = parse_qs(urlparse(self.path).query)
                 try:
-                    limit = max(1, min(60, int((query.get("limit") or ["12"])[0])))
+                    limit = max(1, min(2000, int((query.get("limit") or ["12"])[0])))
                 except ValueError:
                     limit = 12
-                self._json({"images": imagegen.gallery(limit)})
+                try:
+                    offset = max(0, int((query.get("offset") or ["0"])[0]))
+                except ValueError:
+                    offset = 0
+                self._json({"images": imagegen.gallery(limit, offset)})
             elif path == "/api/icon":
                 self._icon()
             elif path == "/api/health":
@@ -539,6 +567,23 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                     "ok": all(r.get("ok") for r in results),
                     "results": results,
                 })
+            elif path == "/api/game-mode":
+                self._json(actions.game_mode())
+            elif path == "/api/ollama/warm":
+                model = str(payload.get("model") or "").strip()
+                if not model:
+                    self._error(HTTPStatus.BAD_REQUEST, "model 不能为空")
+                    return
+                ctx = payload.get("num_ctx")
+                self._json(actions.ollama_warm(model, num_ctx=int(ctx) if ctx else None))
+            elif path == "/api/ollama/unload":
+                models = payload.get("models") or []
+                if not isinstance(models, list):
+                    self._error(HTTPStatus.BAD_REQUEST, "models 必须是数组")
+                    return
+                self._json(actions.ollama_unload([str(m) for m in models]))
+            elif path == "/api/bot/verify":
+                self._json(bot.verify_model())
             else:
                 self._error(HTTPStatus.NOT_FOUND, f"未知接口 {path}")
         except (BrokenPipeError, ConnectionResetError):

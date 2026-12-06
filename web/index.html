@@ -80,6 +80,8 @@
               <h2 id="vram-title">显存</h2>
               <span class="section__note">DXGI + PDH · 进程按 Local Usage</span>
               <button class="btn btn--sm section__action" id="release-vram" type="button">释放显存</button>
+              <button class="btn btn--sm section__action" id="game-mode" type="button"
+                      title="打游戏前点一下：卸掉所有本地模型 + 关掉 ComfyUI，把显存全腾出来">游戏模式</button>
             </div>
             <article class="meter" data-meter="vram" id="vram-panel"></article>
           </section>
@@ -94,7 +96,7 @@
         </div>
 
         <footer class="foot">
-          <p>生图前卸 9B，变声前关 ComfyUI —— 16GB 卡上两个大件同时跑，驱动会直接重置（Display 4101）。</p>
+          <p>生图前卸本地模型，变声前关 ComfyUI —— 16GB 卡上两个大件同时跑，驱动会直接重置（Display 4101）。</p>
           <p class="foot__meta" id="foot-meta">—</p>
         </footer>
       </div>
@@ -183,7 +185,7 @@
                 <button class="btn btn--sm" id="gen-reverse" type="button">反推提示词</button>
                 <button class="btn btn--sm" id="gen-translate" type="button">译成英文</button>
                 <input type="file" id="gen-file" accept="image/*" hidden>
-                <button class="btn btn--sm" id="gen-free" type="button" title="切回 9B 聊天/变声前点一下">释放显存</button>
+                <button class="btn btn--sm" id="gen-free" type="button" title="切回本地模型聊天/变声前点一下">释放显存</button>
                 <button class="btn btn--sm btn--danger" id="gen-delete" type="button">删除当前</button>
                 <button class="btn btn--sm" id="gen-download" type="button">下载当前</button>
                 <button class="btn btn--sm" id="gen-workflow" type="button">导出工作流</button>
@@ -247,13 +249,15 @@
               <span class="gen__label">对话模型：</span>
               <select class="gen__select" id="bot-model-select" title="这个 provider 上真正可用的模型"></select>
               <button class="btn btn--sm" id="bot-model-apply" type="button">切换模型</button>
+              <button class="btn btn--sm" id="bot-model-verify" type="button"
+                      title="用 AstrBot 完全相同的链路发一条极短请求，看实际应答的模型名">验证当前模型</button>
               <span class="gen__hint" id="bot-model-hint">只改 AstrBot 的 provider 模型，不动其它配置</span>
             </div>
 
             <div class="bot__modes" id="bot-modes">
               <button class="bot-mode" data-mode="9b" type="button">
-                <strong>聊天模式 9B</strong>
-                <span>32K 上下文 · 约 7GB 显存 · 回答质量更好</span>
+                <strong>聊天模式 Gemma 12B</strong>
+                <span>32K 上下文 · 约 8GB 显存 · 能看图 / 听音频</span>
               </button>
               <button class="bot-mode" data-mode="4b" type="button">
                 <strong>游戏模式 4B</strong>
@@ -261,11 +265,31 @@
               </button>
             </div>
 
+            <div class="bot__models" id="bot-models">
+              <div class="bot__logs-head">
+                <span>本地模型（点方框 = 启动，再点一次 = 停用）</span>
+                <span id="bot-models-hint">点方框会先让你确认，确认后才动显存</span>
+              </div>
+              <div id="bot-model-list"
+                   style="display:grid;grid-template-columns:repeat(auto-fill,minmax(235px,1fr));gap:3px 14px;max-height:200px;overflow:auto;margin:8px 0 10px;font-size:13px">
+                读取中…
+              </div>
+              <div class="bot__actions" style="margin-top:0">
+                <button class="btn btn--sm" id="bot-models-warm" type="button">一键启用全部</button>
+                <button class="btn btn--sm btn--danger" id="bot-models-unload" type="button">一键卸载全部</button>
+              </div>
+              <div class="bot__logs-head" style="margin-top:12px">
+                <span>已检测到的机器人（原生界面里创建的）</span>
+                <span id="bot-platform-hint"></span>
+              </div>
+              <div id="bot-platform-list" style="font-size:13px;margin:6px 0 2px;line-height:1.7">读取中…</div>
+            </div>
+
             <div class="bot__cloud" id="bot-cloud-row">
               <span class="gen__label">云端：</span>
               <select class="gen__select" id="bot-cloud-select" title="云端 provider"></select>
               <button class="btn btn--sm" id="bot-cloud-go" type="button">切到云端</button>
-              <span class="gen__hint" id="bot-cloud-hint">切到云端后 AstrBot 不再占本机显存；切回 9B/4B 会恢复本地源</span>
+              <span class="gen__hint" id="bot-cloud-hint">切到云端后 AstrBot 不再占本机显存；切回 Gemma / 4B 会恢复本地源</span>
             </div>
 
             <div class="bot__chain" id="bot-chain"></div>
