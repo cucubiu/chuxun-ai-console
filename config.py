@@ -242,6 +242,34 @@ SERVICE_PRESETS: dict[str, dict] = {
     "searxng":     {"label": "SearXNG",        "port": 8888,  "health": "/",           "icon": "🔍"},
 }
 
+# 用户可以在 settings.json 里覆盖或新增预设，不用改代码：
+#   "presets": {"myagent": {"label": "我的 Agent", "port": 8642,
+#                           "health": "/api/health", "icon": "🤖"}}
+# 覆盖是逐字段合并（没写的字段沿用内置），新增的 key 直接出现在添加服务下拉里。
+BUILTIN_PRESETS: dict[str, dict] = dict(SERVICE_PRESETS)
+
+
+def _apply_user_presets() -> None:
+    try:
+        import profile as _profile_presets
+
+        custom = _profile_presets.get("presets")
+    except (ImportError, TypeError, ValueError):
+        return
+    if not isinstance(custom, dict):
+        return
+    for key, value in custom.items():
+        if not isinstance(value, dict):
+            continue
+        merged = dict(BUILTIN_PRESETS.get(str(key)) or {})
+        merged.update({k: v for k, v in value.items() if isinstance(v, (str, int))})
+        if "label" not in merged:
+            merged["label"] = str(key)
+        SERVICE_PRESETS[str(key)] = merged
+
+
+_apply_user_presets()
+
 
 def _custom_services(items) -> list[dict]:
     from urllib.parse import urlparse

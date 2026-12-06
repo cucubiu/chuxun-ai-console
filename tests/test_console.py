@@ -301,6 +301,43 @@ class TestDuplicateAccounting(unittest.TestCase):
         self.assertEqual(second["vram_bytes"], 0)
 
 
+class TestUserPresets(unittest.TestCase):
+    """settings.json 里的 presets 要能新增类型、也能逐字段覆盖内置类型。"""
+
+    def tearDown(self) -> None:
+        profile.set_value("presets", None)
+        config._apply_user_presets()
+        config.SERVICE_PRESETS.pop("myagent", None)
+
+    def test_add_new_preset(self) -> None:
+        profile.set_value("presets", {"myagent": {"label": "我的 Agent", "port": 8642,
+                                                  "health": "/api/health", "icon": "🤖"}})
+        config._apply_user_presets()
+        preset = config.SERVICE_PRESETS.get("myagent")
+        self.assertIsNotNone(preset)
+        self.assertEqual(preset["port"], 8642)
+        self.assertEqual(preset["icon"], "🤖")
+
+    def test_override_builtin_keeps_other_fields(self) -> None:
+        profile.set_value("presets", {"comfyui": {"health": "/custom/health"}})
+        config._apply_user_presets()
+        preset = config.SERVICE_PRESETS["comfyui"]
+        self.assertEqual(preset["health"], "/custom/health")
+        self.assertEqual(preset["port"], 8188)      # 没写的字段沿用内置
+        self.assertEqual(preset["label"], "ComfyUI")
+
+    def test_custom_service_uses_user_preset(self) -> None:
+        profile.set_value("presets", {"myagent": {"label": "我的 Agent", "port": 8642,
+                                                  "health": "/api/health", "icon": "🤖"}})
+        config._apply_user_presets()
+        entry = config._custom_services([
+            {"name": "我的 Agent", "type": "myagent", "url": "http://127.0.0.1:8642"},
+        ])[0]
+        self.assertEqual(entry["health"], "/api/health")
+        self.assertEqual(entry["icon"], "🤖")
+        self.assertEqual(entry["role"], "我的 Agent")
+
+    """停用 = 控制台不再碰它；启用后恢复。"""
 class TestDisable(unittest.TestCase):
     """停用 = 控制台不再碰它；启用后恢复。"""
 

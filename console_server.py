@@ -466,6 +466,10 @@ def status_payload() -> dict:
             claimed=claimed,
         )
         service["disabled"] = _is_disabled(service["key"])
+        # 停用只保证"控制台不再碰它"，不保证它不会自己回来（别的程序/系统自启拉起）
+        service["disabled_but_running"] = bool(
+            service["disabled"] and service["status"] != STATUS_OFFLINE
+        )
         service["loadable"] = _can_load(service)
         service["unloadable"] = _can_unload(service)
 
@@ -843,6 +847,7 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
 
 
 

@@ -416,8 +416,10 @@ function updateCard(card, service) {
     ? `打开 ${service.name} 界面`
     : `加载 ${service.name}`);
 
-  const stateText = service.disabled
-    ? "已停用"
+  const stateText = service.disabled_but_running
+    ? "已停用 · 仍在运行"
+    : service.disabled
+      ? "已停用"
     : card.dataset.busy === "1"
       ? "加载中"
       : STATUS_TEXT[service.status] || service.status;
@@ -723,6 +725,9 @@ function openContextMenu(key, x, y) {
     return button;
   };
 
+  if (service.disabled && service.disabled_but_running) {
+    items.push(makeItem("再停一次（它又跑起来了）", () => toggleService(key, true), true));
+  }
   if (service.disabled) {
     items.push(makeItem("启用（允许加载）", () => toggleService(key, false)));
   } else if (service.manageable) {
@@ -4169,6 +4174,7 @@ initTheme();
 syncArtSize();
 syncArtScroll();
 startLoop();
+
 
 
 
