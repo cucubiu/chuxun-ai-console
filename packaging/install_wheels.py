@@ -17,6 +17,14 @@ import re
 import sys
 import urllib.request
 import zipfile
+
+# Windows 上 Python 默认按控制台代码页（cp1252/cp936）输出，print 中文会直接
+# UnicodeEncodeError 退出 1 —— GitHub Actions 上就是这么红掉的（2026-12-06）。
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
 from pathlib import Path
 from urllib.parse import urljoin
 
@@ -141,3 +149,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

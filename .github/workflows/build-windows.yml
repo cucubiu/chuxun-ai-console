@@ -57,6 +57,9 @@ jobs:
         env:
           # 显式把 setup-python 的解释器交给脚本，不依赖 PATH 推断
           CONSOLE_PYTHON: ${{ steps.py.outputs.python-path }}
+          # runner 的控制台代码页不是 UTF-8，Python 打印中文会 UnicodeEncodeError
+          PYTHONUTF8: '1'
+          PYTHONIOENCODING: utf-8
         run: |
           .\build-package.ps1 -Profile portable -OutDir "$env:RUNNER_TEMP\dist" -Zip
 
@@ -122,3 +125,4 @@ jobs:
           name: chuxun-ai-console-installer
           path: tauri/src-tauri/target/release/bundle/nsis/*.exe
           if-no-files-found: error
+
